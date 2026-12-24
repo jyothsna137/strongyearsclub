@@ -1,0 +1,61 @@
+// npm run demo: the real app and the real database rules, with sample people and no accounts.
+// Only for trying things on your own computer. Login code is always 123456, and all data disappears when you stop it.
+import { createServer } from 'node:http'; import { readFile } from 'node:fs/promises'; import { extname, join, normalize } from 'node:path';
+import { makeDb, as, person } from './db.mjs'; import { weekStart } from '../supabase/functions/_shared/weekly.ts';
+const PORT = +(process.env.PORT ?? 4300), ORIGIN = `http://localhost:${PORT}`, ROOT = new URL('../dist/syc-app/browser/', import.meta.url).pathname;
+const db = await makeDb(), factors = new Map();
+const asha = await person(db, 'asha@example.com', 'Asha', 'member', { days: 30, ai: true }), karan = await person(db, 'karan@example.com', 'Karan', 'member', { days: 20 }); await person(db, 'coach@example.com', 'Coach', 'coach');
+for (const [m, n, s, r, k] of [[asha, 'Goblet squat', 3, '10', 16], [asha, 'Incline push-up', 3, '8', null], [asha, 'One-arm row', 3, '10', 12], [karan, 'Bodyweight squat', 3, '12', null]]) await db.query('insert into plan_items(member_id,name,sets,reps,kg) values ($1,$2,$3,$4,$5)', [m, n, s, r, k]);
+for (const d of [1, 3, 8, 10, 12, 16, 22]) await db.query('insert into workout_logs select $1, current_date - $2::int, id, 3 from plan_items where member_id=$1', [asha, d]);
+await db.query(`insert into workout_logs select $1, current_date - 6, id, 3 from plan_items where member_id=$1`, [karan]);
+
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+const user = u => ({ id: u.id, email: u.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2027-01-01T00:00:00Z', factors: factors.has(u.id) ? [factors.get(u.id)] : [] });
+const session = (u, aal) => { const exp = Math.floor(Date.now() / 1000) + 3600; return { access_token: `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: u.id, email: u.email, role: 'authenticated', aal, amr: [{ method: 'otp', timestamp: exp - 3600 }], exp })}.demo`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'demo', user: user(u) }; };
+const claims = req => { try { const c = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url')); return c.sub ? c : null } catch { return null } };
+const find = async (k, v) => (await db.query(`select id,email from auth.users where ${k}=$1`, [v])).rows[0];
+const id = s => { if (!/^[a-z_]+$/.test(s)) throw new Error('bad name'); return `"${s}"` };
+
+async function rest(req, url, body) {
+  const [, , , table, fn] = url.pathname.split('/'), p = [], me = claims(req), val = v => (p.push(v), `$${p.length}`);
+  if (table === 'rpc') { const a = Object.entries(body ?? {}), r = await as(db, me, t => t.query(`select * from ${id(fn)}(${a.map(([k, v]) => `${id(k)} => ${val(v)}`).join(',')})`, p)); return r.rows; }
+  const where = []; let order = '', cols = '*', limit = '';
+  for (const [k, v] of url.searchParams) {
+    if (k === 'select') cols = v === '*' ? '*' : v.split(',').map(id).join(','); else if (k === 'order') order = ' order by ' + v.split(',').map(o => { const [c, d] = o.split('.'); return id(c) + (d === 'desc' ? ' desc' : '') }).join(','); else if (k === 'limit') limit = ` limit ${+v}`;
+    else if (k === 'columns' || k === 'on_conflict') continue; else { const [op, ...r] = v.split('.'), x = r.join('.'); where.push(op === 'is' ? `${id(k)} is null` : `${id(k)} ${{ eq: '=', gte: '>=', gt: '>' }[op]} ${val(x)}`); }
+  }
+  const w = where.length ? ' where ' + where.join(' and ') : '';
+  if (req.method === 'GET') return (await as(db, me, t => t.query(`select ${cols} from ${id(table)}${w}${order}${limit}`, p))).rows;
+  if (req.method === 'PATCH') { const set = Object.entries(body).map(([k, v]) => `${id(k)}=${val(v)}`).join(','); await as(db, me, t => t.query(`update ${id(table)} set ${set}${w}`, p)); return null; }
+  const e = Object.entries(body), keys = { workout_logs: ['member_id', 'day', 'item_id'], day_logs: ['member_id', 'day'], coach_notes: ['member_id'] }[table], up = (req.headers.prefer ?? '').includes('merge-duplicates');
+  await as(db, me, t => t.query(`insert into ${id(table)}(${e.map(([k]) => id(k))}) values (${e.map(([, v]) => val(v))})${up ? ` on conflict (${keys}) do update set ${e.filter(([k]) => !keys.includes(k)).map(([k]) => `${id(k)}=excluded.${id(k)}`)}` : ''}`, p)); return null;
+}
+async function auth(req, url, body) {
+  const path = url.pathname.slice(9), me = claims(req);
+  if (path === 'otp') return {};
+  if (path === 'verify') { const u = await find('email', body.email); if (!u || body.token !== '123456') throw Object.assign(new Error('Token has expired or is invalid'), { status: 403 }); return session(u, 'aal1'); }
+  if (path === 'logout') return null;
+  const u = me && await find('id', me.sub); if (!u) throw Object.assign(new Error('Not signed in'), { status: 401 });
+  if (path === 'user') return user(u); if (path.startsWith('token')) return session(u, me.aal);
+  if (path === 'factors') { const f = { id: crypto.randomUUID(), factor_type: 'totp', friendly_name: 'Phone', status: 'unverified', created_at: '', updated_at: '' }; factors.set(u.id, f); return { id: f.id, type: 'totp', totp: { qr_code: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M1 1h3v3H1zM5 1h3v3H5zM1 5h3v3H1zM6 6h1v1H6z"/></svg>', secret: 'DEMO', uri: '' } }; }
+  if (path.endsWith('/challenge')) return { id: 'demo', type: 'totp', expires_at: Date.now() / 1000 + 300 };
+  if (path.endsWith('/verify')) { if (body.code !== '123456') throw Object.assign(new Error('Invalid code'), { status: 422 }); factors.get(u.id).status = 'verified'; return session(u, 'aal2'); }
+  throw Object.assign(new Error('Not in the demo'), { status: 404 });
+}
+async function fn(req, url, body) {
+  await as(db, claims(req), t => t.query('select * from coach_today()'));   // same gate as the real functions
+  if (url.pathname.endsWith('invite-member')) return { id: await person(db, body.email.toLowerCase(), body.name.trim(), 'member', { plan: body.plan }) };
+  const week = weekStart(); let made = 0; for (const m of (await db.query(`select id from profiles where role='member' and status='active' and ai_consent and plan<>'basic' and not exists (select 1 from ai_drafts d where d.member_id=profiles.id and week_start=$1)`, [week])).rows) { await db.query(`insert into ai_drafts(member_id,kind,week_start,body,model) values ($1,'weekly',$2,$3,'demo')`, [m.id, week, 'Win: You made time to train this week.\nGap: Habits were logged on only a few days.\nNext step: Pick one habit for the days you have late calls.']); made++; }
+  return { made, skipped: 0, failed: 0 };
+}
+const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+createServer(async (req, res) => {
+  const url = new URL(req.url, ORIGIN), send = (s, b) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(s === 204 ? undefined : JSON.stringify(b)); };
+  try {
+    if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`window.SYC={url:${JSON.stringify(ORIGIN)},key:"demo"}`); }
+    const api = url.pathname.startsWith('/rest/v1/') ? rest : url.pathname.startsWith('/auth/v1/') ? auth : url.pathname.startsWith('/functions/v1/') ? fn : null;
+    if (api) { let t = ''; for await (const c of req) t += c; const out = await api(req, url, t ? JSON.parse(t) : null); return out === null ? send(204) : send(200, out); }
+    const file = join(ROOT, normalize(url.pathname === '/' ? 'index.html' : url.pathname)); if (!file.startsWith(ROOT)) return send(403, {});
+    const data = await readFile(file); res.writeHead(200, { 'content-type': TYPE[extname(file)] ?? 'application/octet-stream' }); res.end(data);
+  } catch (e) { send(e.status ?? (e.code === '42501' ? 403 : e.code === 'ENOENT' ? 404 : 400), { message: e.message, msg: e.message, error: e.message, code: e.code }); }
+}).listen(PORT, '127.0.0.1', () => console.log(`Demo running at ${ORIGIN}\n  Member: asha@example.com   Coach: coach@example.com   Every code: 123456`));

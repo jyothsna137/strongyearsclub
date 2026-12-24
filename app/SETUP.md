@@ -1,0 +1,47 @@
+# App setup
+
+The app lives in this `app/` folder and is published at **strongyearsclub.com/app/**. Run every command below from this folder.
+
+## Try it now, with no accounts
+Needs Node 22.22.3 or newer (or 24.15 or newer).
+
+    npm install
+    npm run demo
+
+Open http://localhost:4300. Member: `asha@example.com`. Coach: `coach@example.com`. Every code is `123456`.
+The demo uses the real database rules with sample people. Data disappears when you stop it.
+To preview the website too, run `npm run site` in a second terminal and open http://localhost:4400. Its Login button opens the app demo.
+**Never put the demo server on the internet.** Anyone can log in to it.
+
+## Set up the real thing
+1. **Repository.** This repo is public, so everyone can read the code. That is safe only while no secret key and no member data are ever committed. To hide the code, make the repo private, which needs a paid GitHub plan to keep Pages working.
+2. **Supabase.** Create a project in the Mumbai region. In Authentication, turn **off** new user sign-ups.
+3. **Database.** `npx supabase login`, then `npx supabase link --project-ref YOUR_REF`, then `npx supabase db push`.
+4. **Login emails.** Supabase only emails your own team until you connect a mail sender. In Authentication > Emails > SMTP Settings, add one for `coachrajath@strongyearsclub.com`. Then edit the **Magic link or OTP** template so it shows the code:
+   `<h2>Your Strong Years Club code</h2><p>{{ .Token }}</p><p>It works once and expires soon. We will never ask you for it.</p>`
+5. **Coach account.** In Authentication > Users, add Rajath's email. Then run this in the SQL editor:
+   `insert into public.profiles (id, name, role) select id, 'Rajath', 'coach' from auth.users where email = 'coachrajath@strongyearsclub.com';`
+   At first login he scans a QR code with an authenticator app. Without that step, the database gives him no coach access. **Save the setup key somewhere safe** in case the phone is lost.
+6. **Server functions.** Set secrets, then deploy:
+   `npx supabase secrets set ANTHROPIC_API_KEY=... APP_ORIGIN=https://strongyearsclub.com`
+   `npx supabase functions deploy weekly-drafts invite-member`
+   Set a monthly spending limit in the AI account first. `AI_MODEL` is optional.
+7. **Public settings.** Put the project address and the **publishable** key in `public/config.js`. Never a secret key.
+8. **Publish.** In GitHub, Settings > Pages > Source, choose **GitHub Actions**. Check that the custom domain still says strongyearsclub.com. Each push to `main` then tests and publishes the website, and the app too once step 7 is done. No DNS change is needed.
+9. **Weekly schedule.** Replace the two values in `supabase/schedule.sql` and run it in the SQL editor. Do not commit the edited file.
+10. **Website button.** In the main `index.html`, set `MEMBER_APP="/app/"`.
+
+## Before real members use it
+- Log in as two test members and check that neither sees the other.
+- Read the privacy notice and consent wording with a lawyer.
+- Move Supabase to the paid plan. Free projects pause when unused and have no daily backups.
+- `npm test` must pass.
+
+## What is where
+| Folder | What |
+|---|---|
+| `supabase/migrations` | Tables and privacy rules |
+| `supabase/functions` | AI agent and add-member, on the server |
+| `src/app` | App screens |
+| `tests` | Privacy and agent tests |
+| `demo` | Local demo only |

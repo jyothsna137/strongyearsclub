@@ -1,0 +1,65 @@
+import { Component, computed, inject, signal } from '@angular/core'; import { FormsModule } from '@angular/forms'; import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Page } from './base'; import type { Alert, Draft, Item, Message, Plan, Profile } from './api';
+
+@Component({ selector: 'syc-coach', imports: [RouterLink], template: `
+<main><div><h1>{{ title() }}</h1><p class="s">Most urgent first</p></div><p class="err" role="alert">{{ error() }}</p>
+  <section class="pan">@for (a of alerts(); track $index) {
+    <div class="li"><div><b>{{ text(a) }}</b><br><span class="s">{{ hint(a) }}</span></div>
+      @if (a.urgency === 0) { <span class="tag w">Urgent</span> }
+      @if (a.kind === 'pain') { <button [disabled]="busy()" (click)="close(a)">I've checked this</button> }
+      <a class="b" [routerLink]="a.kind === 'draft' ? '/coach/drafts' : ['/coach/members', a.member_id]">Open</a></div>
+  } @empty { <p>{{ loaded() ? 'Everyone is on track.' : 'Loading…' }}</p> }</section></main>` })
+export class CoachToday extends Page {
+  readonly alerts = signal<Alert[]>([]); readonly loaded = signal(false);
+  readonly title = computed(() => { const n = this.alerts().length; return !this.loaded() ? 'Today' : n === 0 ? 'Nothing needs you right now' : n === 1 ? '1 thing needs you today' : `${n} things need you today`; });
+  constructor() { super(); this.load(); }
+  text = (a: Alert) => a.kind === 'pain' ? (a.detail === 'warning' ? `${a.name} reported a warning sign` : `${a.name} reported pain: ${a.detail}`) : a.kind === 'quiet' ? `${a.name} has been quiet for ${a.detail} days` : `A weekly note for ${a.name} is ready to check`;
+  hint = (a: Alert) => a.kind === 'pain' ? (a.detail === 'warning' ? 'Call now. The app told them to stop and get medical help.' : 'Check before the next workout.') : a.kind === 'quiet' ? 'Send a short, personal message.' : 'AI draft. Nothing is sent until you approve it.';
+  load() { void this.run(async () => { this.alerts.set(await this.api.alerts()); this.loaded.set(true); }); }
+  close(a: Alert) { void this.run(async () => { await this.api.closePain(a.ref!); this.alerts.set(await this.api.alerts()); }); }
+}
+
+@Component({ selector: 'syc-drafts', imports: [FormsModule], template: `
+<main><div><h1>Notes to check</h1><p>AI writes, you decide. Edit anything before you send it.</p></div>
+  <div class="row"><button [disabled]="busy()" (click)="make()">Write this week's drafts now</button><span role="status">{{ note() }}</span></div><p class="err" role="alert">{{ error() }}</p>
+  @for (d of drafts(); track d.id) { <section class="pan"><h2>{{ names()[d.member_id] }}</h2><label>Weekly note<textarea [name]="'d' + d.id" [(ngModel)]="d.body" maxlength="2000"></textarea></label>
+    <div class="row"><button class="p" [disabled]="busy() || !d.body.trim()" (click)="review(d, true)">Approve and send</button><button [disabled]="busy()" (click)="review(d, false)">Reject</button></div></section> }
+  @empty { <p>No drafts are waiting. They're written every Sunday evening for members who allow AI.</p> }</main>` })
+export class Drafts extends Page {
+  readonly drafts = signal<Draft[]>([]); readonly names = signal<Record<string, string>>({});
+  constructor() { super(); void this.run(() => this.load()); }
+  private async load() { const [d, m] = await Promise.all([this.api.drafts(), this.api.members()]); this.names.set(Object.fromEntries(m.map(x => [x.id, x.name]))); this.drafts.set(d); }
+  review(d: Draft, ok: boolean) { void this.run(async () => { await this.api.review(d.id, ok, d.body); this.drafts.update(l => l.filter(x => x.id !== d.id)); }, ok ? 'Sent.' : 'Rejected. The member sees nothing.'); }
+  make() { void this.run(async () => { const r = await this.api.makeDrafts(); await this.load(); if (r.failed) throw new Error(`${r.made} written, ${r.failed} failed. Please try again.`); }, 'Done.'); }
+}
+
+@Component({ selector: 'syc-members', imports: [FormsModule, RouterLink], template: `
+<main><h1>Members</h1><p class="err" role="alert">{{ error() }}</p><div class="g2">
+  <section class="pan">@for (m of members(); track m.id) { <div class="li"><div><b>{{ m.name }}</b><br><span class="s">{{ m.plan }}, {{ m.status }}</span></div><a class="b" [routerLink]="['/coach/members', m.id]">Open</a></div> } @empty { <p>Add your first member.</p> }</section>
+  <section class="pan"><h2>Add a member</h2><p class="s">Do this after they've paid. They can then log in with this email.</p>
+    <form (ngSubmit)="add()"><label>Name<input name="n" [(ngModel)]="name" maxlength="60" required></label><label>Email<input name="e" type="email" [(ngModel)]="email" required></label>
+      <label>Plan<select name="p" [(ngModel)]="plan"><option>basic</option><option>premium</option><option>pro</option></select></label><button class="p" [disabled]="busy() || !name.trim() || !email.trim()">Add member</button></form><span role="status">{{ note() }}</span></section></div></main>` })
+export class Members extends Page {
+  readonly members = signal<Profile[]>([]); name = ''; email = ''; plan: Plan = 'premium';
+  constructor() { super(); void this.run(async () => this.members.set(await this.api.members())); }
+  add() { void this.run(async () => { await this.api.invite({ name: this.name, email: this.email.trim(), plan: this.plan }); this.members.set(await this.api.members()); this.name = this.email = ''; }, 'Added. Ask them to log in with that email.'); }
+}
+
+@Component({ selector: 'syc-member', imports: [FormsModule, RouterLink], template: `
+<main><a routerLink="/coach/members">Back to members</a>@if (m(); as p) { <h1>{{ p.name }}</h1><p class="err" role="alert">{{ error() }}</p><span role="status">{{ note() }}</span>
+  <div class="g2"><section class="pan"><h2>Exercises</h2>@for (i of items(); track i.id) { <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span></div><button [disabled]="busy()" (click)="remove(i)">Remove</button></div> } @empty { <p>No exercises yet.</p> }
+    <form (ngSubmit)="add()"><label>Exercise<input name="x" [(ngModel)]="x.name" maxlength="80" required></label><div class="row"><label>Sets<input name="s" type="number" min="1" max="10" [(ngModel)]="x.sets"></label><label>Reps or time<input name="r" [(ngModel)]="x.reps" maxlength="20"></label><label>Weight in kg<input name="k" type="number" min="0" step="0.5" [(ngModel)]="x.kg"></label></div><button class="p" [disabled]="busy() || !x.name.trim() || !x.reps.trim()">Add exercise</button></form></section>
+  <div class="col"><section class="pan"><h2>Membership</h2><label>Plan<select name="p" [ngModel]="p.plan" (ngModelChange)="change({ plan: $event })"><option>basic</option><option>premium</option><option>pro</option></select></label><label>Status<select name="st" [ngModel]="p.status" (ngModelChange)="change({ status: $event })"><option>active</option><option>paused</option><option>left</option></select></label></section>
+    <section class="pan"><h2>Send a message</h2><label>Message<textarea name="ms" [(ngModel)]="text" maxlength="2000"></textarea></label><button class="p" [disabled]="busy() || !text.trim()" (click)="send()">Send</button>@if (last(); as l) { <p class="s pre">Last sent: {{ l.body }}</p> }</section>
+    <section class="pan"><h2>Private note</h2><label>Only coaches see this<textarea name="no" [(ngModel)]="memo" maxlength="4000"></textarea></label><button [disabled]="busy()" (click)="save()">Save note</button></section></div></div> } @else { <p>{{ error() || 'Loading…' }}</p> }</main>` })
+export class Member extends Page {
+  private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id')!;
+  readonly m = signal<Profile | null>(null); readonly items = signal<Item[]>([]); readonly last = signal<Message | null>(null); memo = ''; text = ''; x = { name: '', sets: 3, reps: '10', kg: null as number | null };
+  constructor() { super(); void this.run(async () => { const [all, i, n, s] = await Promise.all([this.api.members(), this.api.items(this.id), this.api.note(this.id), this.api.messages(this.id)]); this.items.set(i); this.memo = n; this.last.set(s[0] ?? null); const p = all.find(a => a.id === this.id); if (!p) throw new Error('Member not found.'); this.m.set(p); }); }
+  private async reload() { this.items.set(await this.api.items(this.id)); }
+  add() { void this.run(async () => { await this.api.addItem({ member_id: this.id, name: this.x.name.trim(), sets: this.x.sets, reps: this.x.reps.trim(), kg: this.x.kg || null, position: this.items().length }); this.x = { name: '', sets: 3, reps: '10', kg: null }; await this.reload(); }); }
+  remove(i: Item) { void this.run(async () => { await this.api.removeItem(i.id); await this.reload(); }); }
+  change(c: Partial<Pick<Profile, 'plan' | 'status'>>) { void this.run(async () => { await this.api.updateMember(this.id, c); this.m.update(p => ({ ...p!, ...c })); }, 'Saved.'); }
+  save() { void this.run(() => this.api.saveNote(this.id, this.memo), 'Note saved.'); }
+  send() { void this.run(async () => { await this.api.send(this.id, this.text.trim()); this.last.set((await this.api.messages(this.id))[0]); this.text = ''; }, 'Sent.'); }
+}
