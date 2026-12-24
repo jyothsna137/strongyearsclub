@@ -1,0 +1,11 @@
+project_id = "syc-app"
+[auth]
+enable_signup = false
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+# These two functions check the caller themselves (see _shared/server.ts).
+[functions.weekly-drafts]
+verify_jwt = false
+[functions.invite-member]
+verify_jwt = false

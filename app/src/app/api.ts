@@ -1,0 +1,88 @@
+import { Injectable, computed, signal } from '@angular/core';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+export type Plan = 'basic' | 'premium' | 'pro';
+export type Profile = { id: string; name: string; role: 'member' | 'coach'; plan: Plan; status: 'active' | 'paused' | 'left'; started_on: string; ai_consent: boolean };
+export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number };
+export type Day = { energy: number | null; habits: string[] };
+export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft'; member_id: string; name: string; detail: string; ref: number | null };
+export type Draft = { id: number; member_id: string; body: string; week_start: string };
+export type Message = { id: number; body: string; created_at: string };
+export type Second = { step: 'enrol' | 'code'; factor: string; qr?: string; secret?: string };
+
+declare global { interface Window { SYC?: { url: string; key: string } } }
+
+export const today = (back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+@Injectable({ providedIn: 'root' })
+export class Api {
+  readonly ready = !!window.SYC?.url && !!window.SYC?.key;
+  readonly me = signal<Profile | null>(null);
+  readonly isCoach = computed(() => this.me()?.role === 'coach');
+  private readonly db: SupabaseClient = this.ready ? createClient(window.SYC!.url, window.SYC!.key) : null!;
+
+  // ---- sign-in ----
+  async sendCode(email: string) {
+    const { error } = await this.db.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    // Do not reveal whether an email is a member. Only real delivery problems are shown.
+    if (error && error.code !== 'otp_disabled' && error.code !== 'user_not_found' && error.code !== 'signup_disabled') throw new Error(error.status === 429 ? 'Please wait a minute, then ask for a new code.' : 'We could not send the code. Please try again.');
+  }
+  async enterCode(email: string, token: string) {
+    const { error } = await this.db.auth.verifyOtp({ email, token, type: 'email' });
+    if (error) throw new Error('That code is wrong or has expired.');
+    return this.load();
+  }
+  async load(): Promise<Profile | null> {
+    if (!this.ready) return null;
+    const { data } = await this.db.auth.getSession();
+    if (!data.session) { this.me.set(null); return null; }
+    const row = this.take(await this.db.from('profiles').select('*').eq('id', data.session.user.id).maybeSingle()) as Profile | null;
+    this.me.set(row); return row;
+  }
+  async signOut() { await this.db.auth.signOut(); this.me.set(null); }
+
+  // ---- second sign-in step, for coaches ----
+  async hasSecondStep() { const { data } = await this.db.auth.mfa.getAuthenticatorAssuranceLevel(); return data?.currentLevel === 'aal2'; }
+  async secondStep(): Promise<Second> {
+    const { data, error } = await this.db.auth.mfa.listFactors(); if (error) throw error;
+    if (data.totp.length) return { step: 'code', factor: data.totp[0].id };
+    for (const f of data.all) if (f.status === 'unverified') await this.db.auth.mfa.unenroll({ factorId: f.id });
+    const e = await this.db.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Phone' }); if (e.error) throw e.error;
+    return { step: 'enrol', factor: e.data.id, qr: e.data.totp.qr_code, secret: e.data.totp.secret };
+  }
+  async finishSecondStep(factorId: string, code: string) { const { error } = await this.db.auth.mfa.challengeAndVerify({ factorId, code }); if (error) throw new Error('That code did not match. Use the newest one.'); }
+
+  // ---- member ----
+  items = async (member: string) => this.take(await this.db.from('plan_items').select('*').eq('member_id', member).eq('active', true).order('position').order('id')) as Item[];
+  async sets(day: string): Promise<Record<number, number>> { const r = this.take(await this.db.from('workout_logs').select('item_id,sets_done').eq('member_id', this.me()!.id).eq('day', day)) as { item_id: number; sets_done: number }[]; return Object.fromEntries(r.map(x => [x.item_id, x.sets_done])); }
+  async day(day: string): Promise<Day> { return (this.take(await this.db.from('day_logs').select('energy,habits').eq('member_id', this.me()!.id).eq('day', day).maybeSingle()) as Day | null) ?? { energy: null, habits: [] }; }
+  saveSets = async (day: string, item_id: number, sets_done: number) => this.take(await this.db.from('workout_logs').upsert({ member_id: this.me()!.id, day, item_id, sets_done }));
+  saveDay = async (day: string, d: Day) => this.take(await this.db.from('day_logs').upsert({ member_id: this.me()!.id, day, ...d }));
+  reportPain = async (area: string) => this.take(await this.db.from('pain_reports').insert({ member_id: this.me()!.id, area }));
+  openPain = async (member: string) => (this.take(await this.db.from('pain_reports').select('area').eq('member_id', member).is('closed_at', null)) as { area: string }[]).map(x => x.area);
+  messages = async (member: string) => this.take(await this.db.from('messages').select('id,body,created_at').eq('member_id', member).order('created_at', { ascending: false }).limit(30)) as Message[];
+  async workoutDays(member: string, since: string) { const r = this.take(await this.db.from('workout_logs').select('day').eq('member_id', member).gte('day', since).gt('sets_done', 0)) as { day: string }[]; return new Set(r.map(x => x.day)); }
+  async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
+
+  // ---- coach ----
+  alerts = async () => this.take(await this.db.rpc('coach_today')) as Alert[];
+  members = async () => this.take(await this.db.from('profiles').select('*').eq('role', 'member').order('name')) as Profile[];
+  drafts = async () => this.take(await this.db.from('ai_drafts').select('id,member_id,body,week_start').eq('status', 'pending').order('created_at')) as Draft[];
+  review = async (draft: number, approve: boolean, final_body: string) => this.take(await this.db.rpc('review_draft', { draft, approve, final_body }));
+  closePain = async (report: number) => this.take(await this.db.rpc('close_pain', { report }));
+  updateMember = async (id: string, change: Partial<Pick<Profile, 'plan' | 'status'>>) => this.take(await this.db.from('profiles').update(change).eq('id', id));
+  addItem = async (x: Omit<Item, 'id'>) => this.take(await this.db.from('plan_items').insert(x));
+  removeItem = async (id: number) => this.take(await this.db.from('plan_items').update({ active: false }).eq('id', id));
+  note = async (id: string) => (this.take(await this.db.from('coach_notes').select('body').eq('member_id', id).maybeSingle()) as { body: string } | null)?.body ?? '';
+  saveNote = async (member_id: string, body: string) => this.take(await this.db.from('coach_notes').upsert({ member_id, body, updated_at: new Date().toISOString() }));
+  send = async (member_id: string, body: string) => this.take(await this.db.from('messages').insert({ member_id, body }));
+  invite = (x: { name: string; email: string; plan: string }) => this.call('invite-member', x);
+  makeDrafts = () => this.call('weekly-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
+
+  private async call(name: string, body: object): Promise<any> {
+    const { data, error } = await this.db.functions.invoke(name, { body });
+    if (error) { const why = await error.context?.json?.().catch(() => null); throw new Error(why?.error ?? 'That did not work. Please try again.'); }
+    return data;
+  }
+  private take(r: { data?: unknown; error: { message: string } | null }): unknown { if (r.error) { console.error(r.error.message); throw new Error('That was not saved or loaded. Check your connection and try again.'); } return r.data; }
+}
