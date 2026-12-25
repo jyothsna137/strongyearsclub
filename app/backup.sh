@@ -10,6 +10,9 @@ BIN=/opt/homebrew/opt/libpq/bin
 [ -x "$BIN/pg_dump" ] || { echo "The backup tool is missing. Run: brew install libpq   Then run this again."; exit 1; }
 URL=$(security find-generic-password -s strongyearsclub-db -w 2>/dev/null) ||
   { echo "The database address is not saved in Keychain yet. Follow step 2 of 'Weekly backup' in app/SETUP.md."; exit 1; }
+case "$URL" in postgresql://*@*pooler.supabase.com:5432/*) ;; *)
+  echo "Keychain has something other than the full Session pooler address (it should start with postgresql:// and contain pooler.supabase.com:5432)."
+  echo "Replace it: security add-generic-password -U -a \"\$USER\" -s strongyearsclub-db -w   Then run this again."; exit 1;; esac
 
 if [ ! -d "$IMAGE" ]; then
   echo "First run: creating the encrypted backup folder."
