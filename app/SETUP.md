@@ -40,9 +40,7 @@ To preview the website too, run `npm run site` in a second terminal and open htt
 ## Weekly backup (Free plan only)
 The Free plan keeps no backups. Until you move to Pro, run a backup on your Mac every week. Pro does this for you.
 1. **Backup tool, once:** `brew install libpq`
-2. **Database address, once.** In Supabase, click **Connect**, choose **Session pooler**, and copy the whole address, starting with `postgresql://`. Replace `[YOUR-PASSWORD]` with the database password. If the password has symbols such as `$ @ : / # ?`, first reset it to letters and numbers in **Database > Settings**. Then run this and paste the full address, not only the password, twice when asked:
-   `security add-generic-password -U -a "$USER" -s strongyearsclub-db -w`
-   It is kept in your Mac's Keychain, never in a file.
+2. **Database address, once.** In Supabase, click **Connect**, choose **Session pooler**, and copy the whole address, starting with `postgresql://`. Replace `[YOUR-PASSWORD]` with the database password. If the password has symbols such as `$ @ : / # ?`, first reset it to letters and numbers in **Database > Settings**. Then run `bash app/backup.sh --setup` and paste the full address, not only the password. It checks the address and keeps it in your Mac's Keychain, never in a file.
 3. **Every Sunday:** `bash app/backup.sh` from the main folder. The first run creates an encrypted folder, `StrongYearsClub-backups.sparsebundle`, in your home folder. Choose its password and keep it in a password manager. Each run keeps the newest 8 backups.
 4. **Once a month,** copy that `.sparsebundle` to a USB drive. It stays encrypted.
 

@@ -8,11 +8,20 @@ IMAGE="$HOME/StrongYearsClub-backups.sparsebundle" KEEP=8 TABLES=9
 BIN=/opt/homebrew/opt/libpq/bin
 
 [ -x "$BIN/pg_dump" ] || { echo "The backup tool is missing. Run: brew install libpq   Then run this again."; exit 1; }
+valid() { case "$1" in postgresql://*:*@*pooler.supabase.com:5432/*) [[ "$1" != *YOUR-PASSWORD* && "$1" != *[[:space:]]* ]];; *) false;; esac; }
+
+if [ "${1:-}" = "--setup" ]; then
+  echo "Paste the full Session pooler address from Supabase > Connect, with your database password in place of [YOUR-PASSWORD]."
+  echo "It starts with postgresql:// and nothing shows while you paste. Press Enter when done."
+  read -rs URL; echo
+  valid "$URL" || { echo "That is not a full address: it must start with postgresql:// and contain your password and pooler.supabase.com:5432. Nothing was saved. Try again."; exit 1; }
+  security add-generic-password -U -a "$USER" -s strongyearsclub-db -w "$URL"
+  echo "Saved in Keychain. Now run: bash app/backup.sh"; exit 0
+fi
+
 URL=$(security find-generic-password -s strongyearsclub-db -w 2>/dev/null) ||
-  { echo "The database address is not saved in Keychain yet. Follow step 2 of 'Weekly backup' in app/SETUP.md."; exit 1; }
-case "$URL" in postgresql://*@*pooler.supabase.com:5432/*) ;; *)
-  echo "Keychain has something other than the full Session pooler address (it should start with postgresql:// and contain pooler.supabase.com:5432)."
-  echo "Replace it: security add-generic-password -U -a \"\$USER\" -s strongyearsclub-db -w   Then run this again."; exit 1;; esac
+  { echo "The database address is not saved yet. Run: bash app/backup.sh --setup"; exit 1; }
+valid "$URL" || { echo "Keychain has something other than the full database address. Run: bash app/backup.sh --setup"; exit 1; }
 
 if [ ! -d "$IMAGE" ]; then
   echo "First run: creating the encrypted backup folder."
