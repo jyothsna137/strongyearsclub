@@ -1,6 +1,7 @@
 // SYC photos and videos: natural colour, the SYC icon bottom-right, plus a video cover, an exercise label,
 // opening and closing cards, and a client story card. Needs: brew install ffmpeg webp, Google Chrome, npm install in app/.
 //   node app/media/media.mjs photo <file>
+//   node app/media/media.mjs client <file>     (client photos: also a see-through SYC pattern, at most 800 px wide)
 //   node app/media/media.mjs video <file> "<exercise>" "<detail, e.g. 3 sets of 10>"
 //   node app/media/media.mjs story <photo> "<client's exact words>" "<first name>" "<job>" "<plan>"
 // Results go to ~/StrongYearsClub-media/ready. Originals and client photos never go into this repo.
@@ -9,6 +10,7 @@ import { homedir, tmpdir } from 'node:os'; import { basename, extname, join, res
 
 export const BRAND = { black: '#121513', panel: '#1D2A24', green: '#1E4D40', gold: '#E2BD76', ink: '#F3F2EC', soft: '#BFC8C1' };
 export const SIZE = { photo: 0.25, video: 0.18, margin: 0.03, opacity: 0.7 };   // icon width as a share of the shorter side
+export const CLIENT = { width: 800, tiled: 0.16 };   // client photos: at most 800 px wide, see-through SYC pattern across the photo
 const ROOT = new URL('../../', import.meta.url), CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const OUT = process.env.SYC_MEDIA_OUT || join(homedir(), 'StrongYearsClub-media', 'ready');
 const icon = () => readFileSync(new URL('brand/strong-years-club-icon.svg', ROOT), 'utf8').replace('<svg ', '<svg width="100%" height="100%" ');
@@ -43,8 +45,15 @@ export const storyHtml = (photo, words, name, job, plan) => {
   <div style="display:flex;justify-content:space-between;align-items:end;font:400 24px S;color:${BRAND.soft}"><span>Shared with their written permission.<br>Every person's results are different.</span><div style="width:90px;height:108px">${icon()}</div></div>
   </div></div>`);
 };
+// Small SYC shields and the web address, repeated diagonally so the mark can't be cropped out.
+export const tiledHtml = (w, h) => {
+  const tile = `<div style="display:flex;align-items:center;gap:2vw;font:700 3.8vw S;color:${BRAND.ink};white-space:nowrap"><div style="width:6.7vw;height:8vw">${icon()}</div>strongyearsclub.com</div>`;
+  const rows = Array.from({ length: Math.ceil(2.6 * h / (0.2 * w)) + 2 }, (_, r) => `<div style="display:flex;gap:10vw;margin-left:${r % 2 ? -26 : 0}vw">${tile.repeat(4)}</div>`).join('');
+  return page(w, h, `<div style="position:absolute;left:-60%;top:-40%;width:220%;transform:rotate(-30deg);display:grid;gap:11.6vw;opacity:${CLIENT.tiled}">${rows}</div>`);
+};
+export const clientSize = (w, h) => { const k = Math.min(1, CLIENT.width / w); return [Math.round(w * k), Math.round(h * k)]; };
 // Fit inside a long side of `max`, keeping even numbers for video.
-export const fit = (w, h, max) => { const k = Math.min(1, max / Math.max(w, h)), e = n => Math.max(2, Math.round(n * k / 2) * 2); return [e(w), e(h)]; };
+export const fit = (w, h, max, even = true) => { const k = Math.min(1, max / Math.max(w, h)), e = n => even ? Math.max(2, Math.round(n * k / 2) * 2) : Math.max(1, Math.round(n * k)); return [e(w), e(h)]; };
 
 // ---- tools ----
 function run(cmd, args) {
@@ -60,17 +69,26 @@ function shot(html, w, h, out) {
   return out;
 }
 const dims = png => { const b = readFileSync(png); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
-function frame(file, at, out) { run('ffmpeg', ['-v', 'error', '-y', '-ss', String(at), '-i', file, '-frames:v', '1', out]); return out; }   // follows phone rotation
+// One still picture, upright like on the phone. No seek at 0: ffmpeg then writes nothing for a JPEG.
+function frame(file, at, out) {
+  run('ffmpeg', ['-v', 'error', '-y', ...(Number(at) > 0 ? ['-ss', String(at)] : []), '-i', file, '-frames:v', '1', out]);
+  if (!existsSync(out)) throw new Error(`Could not read a picture from ${basename(file)}. Check that it is a photo or video, then try again.`);
+  return out;
+}
 const name = (file, suffix, ext) => join(OUT, `${basename(file, extname(file))}${suffix}.${ext}`);
 
-function photo(file) {
-  const [w0, h0] = dims(frame(file, 0, join(tmp(), 'in.png'))), [w, h] = fit(w0, h0, 1600), s = Math.min(w, h);
+// Natural colour, the corner icon and, for client photos, the see-through SYC pattern across the whole photo.
+function brand(file, size, suffix, client) {
+  const [w0, h0] = dims(frame(file, 0, join(tmp(), 'in.png'))), [w, h] = size(w0, h0), s = Math.min(w, h);
   const iw = Math.round(s * SIZE.photo), m = Math.round(s * SIZE.margin), wm = shot(iconHtml(iw), iw, Math.round(iw * 470 / 390), join(tmp(), 'wm.png'));
-  const png = join(tmp(), 'out.png'), out = name(file, '-syc', 'webp');
-  run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x121513:s=${w}x${h}`, '-i', join(tmp(), 'in.png'), '-i', wm, '-filter_complex',
-    `[1]scale=${w}:${h}[p];[0][p]overlay[b];[2]format=rgba,colorchannelmixer=aa=${SIZE.opacity}[i];[b][i]overlay=W-w-${m}:H-h-${m}`, '-frames:v', '1', png]);
+  const layers = client ? ['-i', shot(tiledHtml(w, h), w, h, join(tmp(), 'tiles.png'))] : [];
+  const png = join(tmp(), 'out.png'), out = name(file, suffix, 'webp');
+  run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x121513:s=${w}x${h}`, '-i', join(tmp(), 'in.png'), '-i', wm, ...layers, '-filter_complex',
+    `[1]scale=${w}:${h}[p];[0][p]overlay[b0];${client ? '[b0][3]overlay[b]' : '[b0]null[b]'};[2]format=rgba,colorchannelmixer=aa=${SIZE.opacity}[i];[b][i]overlay=W-w-${m}:H-h-${m}`, '-frames:v', '1', png]);
   run('cwebp', ['-quiet', '-q', '82', png, '-o', out]); return [out];
 }
+const photo = file => brand(file, (w, h) => fit(w, h, 1600, false), '-syc', false);
+const client = file => brand(file, clientSize, '-client', true);
 
 function video(file, exercise, detail = '') {
   if (!exercise) throw new Error('Give the exercise name, for example: video squat.mov "Goblet squat" "3 sets of 10"');
@@ -98,9 +116,9 @@ function story(file, words, first, job, plan) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [kind, file, ...rest] = process.argv.slice(2), jobs = { photo, video, story };
+  const [kind, file, ...rest] = process.argv.slice(2), jobs = { photo, client, video, story };
   try {
-    if (!jobs[kind] || !file) throw new Error('Use: photo <file> | video <file> "<exercise>" "<detail>" | story <photo> "<words>" "<first name>" "<job>" "<plan>"');
+    if (!jobs[kind] || !file) throw new Error('Use: photo <file> | client <file> | video <file> "<exercise>" "<detail>" | story <photo> "<words>" "<first name>" "<job>" "<plan>"');
     if (!existsSync(file)) throw new Error(`Can't find ${file}. Check the name and folder, then try again.`);
     mkdirSync(OUT, { recursive: true });
     for (const f of jobs[kind](file, ...rest)) console.log(`Ready: ${f}`);

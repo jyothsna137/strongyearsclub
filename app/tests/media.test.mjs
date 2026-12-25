@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { BRAND, SIZE, esc, fit, labelHtml, storyHtml, coverHtml } from '../media/media.mjs';
+import { BRAND, SIZE, CLIENT, esc, fit, clientSize, tiledHtml, labelHtml, storyHtml, coverHtml } from '../media/media.mjs';
 
 test('the approved look: natural colour, icon at 25% on photos and 18% on videos, 70% visible', () => {
   assert.deepEqual(SIZE, { photo: 0.25, video: 0.18, margin: 0.03, opacity: 0.7 });
@@ -16,4 +16,8 @@ test('exercise names are shown safely on labels and covers', () => {
 });
 test('videos keep their shape, fit in full HD and use even sizes', () => {
   assert.deepEqual(fit(3840, 2160, 1920), [1920, 1080]); assert.deepEqual(fit(1080, 1920, 1920), [1080, 1920]); assert.deepEqual(fit(721, 1279, 1920), [722, 1280]);
+});
+test('client photos are at most 800 pixels wide and keep their exact shape', () => {
+  assert.deepEqual(clientSize(3000, 4000), [800, 1067]); assert.deepEqual(clientSize(689, 1100), [689, 1100]); assert.deepEqual(fit(689, 1100, 1600, false), [689, 1100]);
+  const t = tiledHtml(800, 1067); assert.match(t, /strongyearsclub\.com/); assert.match(t, /opacity:0\.16/); assert.deepEqual(CLIENT, { width: 800, tiled: 0.16 });
 });
