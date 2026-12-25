@@ -51,7 +51,9 @@ Every photo and video gets the SYC icon in the bottom-right corner, in natural c
 1. **Once:** `brew install ffmpeg webp`, Google Chrome installed, and `npm install` in this folder.
 2. From the main folder:
    - **Photo:** `node app/media/media.mjs photo ~/Desktop/photo.jpg`. Resized for the web, with the icon.
+   - **Every photo** comes in the SYC frame: black border, thin gold line, and a green band with the logo and strongyearsclub.com.
    - **Client photo:** `node app/media/media.mjs client ~/Desktop/client.jpg`. Adds a see-through SYC pattern across the whole photo so it can't be cropped out, and makes it at most 800 pixels wide. Only with the client's written agreement.
+   - **Other people in a client photo:** first run `node app/media/media.mjs faces ~/Desktop/client.jpg`. It finds the faces on this Mac (nothing is uploaded) and makes `client-faces.png` with each face numbered. Then run `node app/media/media.mjs client ~/Desktop/client.jpg --blur 2,3` with the numbers of everyone who is not the client. A before-and-after photo shows the client twice, so leave both of those numbers out. Check the result: if a face was not found, crop that person out first. Delete the `-faces.png` preview afterwards.
    - **Exercise video:** `node app/media/media.mjs video ~/Desktop/squat.mov "Goblet squat" "3 sets of 10"`. Adds a 2-second opening card, the exercise name for the first 4 seconds, the icon throughout and a 2-second closing card. It also makes a cover image for YouTube.
    - **Client story card:** `node app/media/media.mjs story ~/Desktop/face.jpg "Their exact words" "First name" "Job" "Plan"`. Only with the client's written agreement to use their words, photo and the SYC logo. Never edit their words.
 3. **Filming:** the same plain dark wall each time, the SYC T-shirt, landscape, whole body in frame, phone at hip height, light from the front.
