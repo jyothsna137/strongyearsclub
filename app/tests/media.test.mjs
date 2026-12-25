@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { BRAND, SIZE, CLIENT, esc, fit, clientSize, tiledHtml, labelHtml, storyHtml, coverHtml, pickFaces, faceRect, blurGraph, facesHtml } from '../media/media.mjs';
+import { BRAND, SIZE, CLIENT, esc, fit, clientSize, tiledHtml, labelHtml, storyHtml, coverHtml, pickFaces, faceRect, blurGraph, facesHtml, FRAME, frameBox, frameHtml } from '../media/media.mjs';
 
 test('the approved look: natural colour, icon at 25% on photos and 18% on videos, 70% visible', () => {
   assert.deepEqual(SIZE, { photo: 0.25, video: 0.18, margin: 0.03, opacity: 0.7 });
@@ -39,4 +39,11 @@ test('each chosen face is turned into big blocks and blurred, one after another'
 test('the face preview numbers every face from 1', () => {
   const html = facesHtml('p.png', [[0.1, 0.1, 0.2, 0.2], [0.5, 0.5, 0.1, 0.1]], 600, 400);
   assert.match(html, />1<\/div>/); assert.match(html, />2<\/div>/); assert.ok(!/>3<\/div>/.test(html));
+});
+test('photos sit in the approved frame and keep their shape and the 800 pixel limit', () => {
+  assert.deepEqual(FRAME, { pad: 0.0275, band: 0.105, line: 2 });
+  const b = frameBox(800, 1216, 1000); assert.deepEqual([b.pad, b.band, b.w], [22, 84, 752]); assert.equal(b.H, 22 * 2 + 4 + b.h + 84);
+  assert.ok(Math.abs(b.w / b.h - 1216 / 1000) < 0.01);
+  const html = frameHtml('p.png', 800, 1216, 1000);
+  for (const c of [BRAND.black, BRAND.green, BRAND.gold, 'Strong Years Club', 'strongyearsclub.com']) assert.ok(html.includes(c));
 });

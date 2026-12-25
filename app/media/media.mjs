@@ -1,4 +1,4 @@
-// SYC photos and videos: natural colour, the SYC icon bottom-right, plus a video cover, an exercise label,
+// SYC photos and videos: natural colour, the SYC icon bottom-right, photos in a black and gold frame with a green name band, plus a video cover, an exercise label,
 // opening and closing cards, and a client story card. Needs: brew install ffmpeg webp, Google Chrome, npm install in app/.
 //   node app/media/media.mjs photo <file>
 //   node app/media/media.mjs client <file>     (client photos: also a see-through SYC pattern, at most 800 px wide)
@@ -55,6 +55,19 @@ export const tiledHtml = (w, h) => {
   const rows = Array.from({ length: Math.ceil(2.6 * h / (0.2 * w)) + 2 }, (_, r) => `<div style="display:flex;gap:10vw;margin-left:${r % 2 ? -26 : 0}vw">${tile.repeat(4)}</div>`).join('');
   return page(w, h, `<div style="position:absolute;left:-60%;top:-40%;width:220%;transform:rotate(-30deg);display:grid;gap:11.6vw;opacity:${CLIENT.tiled}">${rows}</div>`);
 };
+// The photo frame: black border, thin gold line, green band with the logo and web address. Sizes follow the width (800 px sample).
+export const FRAME = { pad: 0.0275, band: 0.105, line: 2 };
+export const frameBox = (W, w0, h0) => {
+  const pad = Math.round(W * FRAME.pad), band = Math.round(W * FRAME.band), w = W - 2 * pad - 2 * FRAME.line, h = Math.max(1, Math.round(h0 * w / w0));
+  return { pad, band, w, h, H: 2 * pad + 2 * FRAME.line + h + band };
+};
+export const frameHtml = (src, W, w0, h0) => {
+  const { pad, band, w, h, H } = frameBox(W, w0, h0), k = W / 800, px = n => `${(n * k).toFixed(1)}px`;
+  return page(W, H, `<div style="padding:${pad}px ${pad}px 0"><div style="border:${FRAME.line}px solid ${BRAND.gold};line-height:0"><img src="${src}" style="display:block;width:${w}px;height:${h}px"></div></div>
+  <div style="position:absolute;left:0;right:0;bottom:0;height:${band}px;display:flex;align-items:center;justify-content:space-between;gap:${px(16)};background:${BRAND.green};border-top:${px(3)} solid ${BRAND.gold};padding:0 ${px(26)}">
+    <div style="display:flex;align-items:center;gap:${px(14)}"><div style="width:${px(44)};height:${px(53)}">${icon()}</div><div style="font:500 ${px(30)} N;white-space:nowrap">Strong Years Club</div></div>
+    <div style="font:700 ${px(19)} S;color:${BRAND.gold};letter-spacing:.04em;white-space:nowrap">strongyearsclub.com</div></div>`, BRAND.black);
+};
 export const clientSize = (w, h) => { const k = Math.min(1, CLIENT.width / w); return [Math.round(w * k), Math.round(h * k)]; };
 // Faces to blur: "2,3" means faces 2 and 3 in the preview. Each number must be one that was found.
 export const pickFaces = (spec, count) => {
@@ -106,16 +119,18 @@ function detect(png) {
 }
 const name = (file, suffix, ext) => join(OUT, `${basename(file, extname(file))}${suffix}.${ext}`);
 
-// Natural colour, the corner icon and, for client photos, the see-through SYC pattern across the whole photo.
+// Natural colour, the corner icon and, for client photos, the see-through SYC pattern across the whole photo; then the frame.
+// `size` gives the finished width; the photo inside the frame is a little narrower.
 function brand(file, size, suffix, client, blur = []) {
-  const [w0, h0] = dims(frame(file, 0, join(tmp(), 'in.png'))), [w, h] = size(w0, h0), s = Math.min(w, h);
+  const [w0, h0] = dims(frame(file, 0, join(tmp(), 'in.png'))), [W] = size(w0, h0), { w, h, H } = frameBox(W, w0, h0), s = Math.min(w, h);
   const hide = blurGraph(blur.map(b => faceRect(b, w, h)));
   const iw = Math.round(s * SIZE.photo), m = Math.round(s * SIZE.margin), wm = shot(iconHtml(iw), iw, Math.round(iw * 470 / 390), join(tmp(), 'wm.png'));
   const layers = client ? ['-i', shot(tiledHtml(w, h), w, h, join(tmp(), 'tiles.png'))] : [];
   const png = join(tmp(), 'out.png'), out = name(file, suffix, 'webp');
   run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x121513:s=${w}x${h}`, '-i', join(tmp(), 'in.png'), '-i', wm, ...layers, '-filter_complex',
     `[1]scale=${w}:${h}[in];${hide};[0][out]overlay[b0];${client ? '[b0][3]overlay[b]' : '[b0]null[b]'};[2]format=rgba,colorchannelmixer=aa=${SIZE.opacity}[i];[b][i]overlay=W-w-${m}:H-h-${m}`, '-frames:v', '1', png]);
-  run('cwebp', ['-quiet', '-q', '82', png, '-o', out]); return [out];
+  const framed = shot(frameHtml(pathToFileURL(png).href, W, w0, h0), W, H, join(tmp(), 'framed.png'));
+  run('cwebp', ['-quiet', '-q', '82', framed, '-o', out]); return [out];
 }
 const photo = file => brand(file, (w, h) => fit(w, h, 1600, false), '-syc', false);
 function client(file, flag, spec) {
