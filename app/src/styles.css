@@ -15,3 +15,4 @@ main{max-width:1060px;margin:auto;padding:28px max(16px,4vw) 70px;display:grid;g
 .sq{display:flex;gap:7px}.sq button{width:46px;padding:0}.qr{background:#fff;padding:10px;border-radius:10px;width:200px}
 @media(max-width:760px){.g2{grid-template-columns:minmax(0,1fr)}.pan{padding:16px}}
 main a:not(.b){color:var(--gold)}.cap::first-letter{text-transform:uppercase}
+.wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.wk button{display:grid;gap:2px;align-content:start;justify-items:center;padding:8px 2px;font-size:14px;line-height:1.25;text-align:center}.wk button small{color:var(--gold);font-weight:600;min-height:2.5em}.wk .now{border:2px solid var(--gold)}

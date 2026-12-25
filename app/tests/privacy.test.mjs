@@ -10,7 +10,8 @@ await q(A, `insert into day_logs values ($1,current_date,4,'{sleep}')`, [a]);
 await q(A, `insert into pain_reports(member_id,area) values ($1,'knee')`, [a]);
 await q(C, `insert into coach_notes(member_id,body) values ($1,'private')`, [a]);
 await q({ role: 'service_role' }, `insert into ai_drafts(member_id,kind,week_start,body) values ($1,'weekly',current_date,'Draft text')`, [a]);
-const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents'];
+await q(A, `insert into week_days values ($1,current_date,'travel')`, [a]);
+const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days'];
 
 test('a visitor who is not signed in reads nothing', async () => { for (const t of tables) await denied(null, `select * from ${t}`) });
 test('a member cannot read another member', async () => { for (const t of tables) { const rows = await q(B, `select * from ${t}`); assert.ok(rows.every(r => (r.member_id ?? r.id) === b), t) } });
@@ -51,6 +52,17 @@ test('the agent sees numbers only, never a name', async () => {
   const f = (await q({ role: 'service_role' }, 'select week_facts($1,current_date) f', [a]))[0].f;
   assert.deepEqual(Object.keys(f).sort(), ['average_energy', 'days_logged', 'habit_days', 'sets_done', 'workout_days']); assert.equal(f.sets_done, 3);
 });
+test('only the member plans their own week, and only a full coach can see it', async () => {
+  await denied(B, `insert into week_days values ($1,current_date+1,'busy')`, [a]);
+  await q(B, `update week_days set state='free' where member_id=$1`, [a]); assert.equal((await q(A, 'select state from week_days'))[0].state, 'travel');
+  assert.equal((await q(C1, 'select * from week_days')).length, 0); await denied(C1, `insert into week_days values ($1,current_date+1,'busy')`, [a]);
+  assert.equal((await q(C, 'select * from week_days where member_id=$1', [a])).length, 1);
+  await denied(C, `insert into week_days values ($1,current_date+1,'busy')`, [a]);
+});
+test('a member cannot move exercises between workouts', async () => {
+  await q(A, `update plan_items set workout=2 where id=$1`, [item]).catch(() => {}); assert.equal((await q(A, 'select workout from plan_items'))[0].workout, 1);
+});
 test('a paused member can still read but not log', async () => {
   await q(C, `update profiles set status='paused' where id=$1`, [b]); await denied(B, `insert into day_logs values ($1,current_date,3,'{}')`, [b]); assert.equal((await q(B, 'select * from profiles')).length, 1);
+  await denied(B, `insert into week_days values ($1,current_date,'busy')`, [b]);
 });
