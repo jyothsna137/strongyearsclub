@@ -1,23 +1,33 @@
 import { Component, computed, signal } from '@angular/core'; import { DatePipe } from '@angular/common';
-import { Page } from './base'; import { today, type Day, type Item, type Message } from './api';
+import { Page } from './base'; import { today, type Day, type Item, type Message } from './api'; import { finished, plan, setsFor, type Kind, type State } from './planner';
 const HABITS = [['sleep', 'Slept 7 hours'], ['steps', '8,000 steps'], ['protein', 'Protein in each meal'], ['screens', 'Screens off by 11']];
+const NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const STATE: Record<State, string> = { free: 'Free', busy: 'Busy', travel: 'Travel' }, NEXT: Record<State, State> = { free: 'busy', busy: 'travel', travel: 'free' };
 
 @Component({ selector: 'syc-today', imports: [DatePipe], template: `
 <main>
   <div><h1>Hello, {{ api.me()!.name }}</h1><p class="s">{{ now | date: 'EEEE, d MMMM' }}, week {{ week }}</p></div>
-  @if (api.me()!.status === 'paused') { <p class="stop">Your membership is paused, so logging is off. Message your coach when you're ready to start again.</p> }
+  @if (paused) { <p class="stop">Your membership is paused, so logging is off. Message your coach when you're ready to start again.</p> }
   @if (pain().includes('warning')) { <p class="stop">Stop exercising and get medical help now. In India, call 112. Don't train again until a doctor and your coach say it's fine.</p> }
   <p class="err" role="alert">{{ error() }}</p>
+  <section class="pan"><h2>Your week</h2><p class="s">Tap a day to mark it busy or travelling. Your three workouts move to fit.</p>
+    <div class="wk">@for (d of days(); track d.i) { <button [class.now]="d.i === todayIdx" [disabled]="busy() || paused || !loaded() || d.i < todayIdx" [attr.aria-label]="d.label" (click)="cycle(d.i)"><b>{{ d.name }}</b><span>{{ d.state }}</span><small>{{ d.work }}</small></button> }</div>
+    <p class="s" role="status">{{ summary() }}</p></section>
   <div class="g2">
-    <section class="pan"><h2>Your workout</h2>
-      @for (i of items(); track i.id) {
-        <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span></div>
-          <div class="sq">@for (n of range(i.sets); track n) { <button [attr.aria-pressed]="(sets()[i.id] ?? 0) >= n" [attr.aria-label]="i.name + ', set ' + n" [disabled]="busy()" (click)="tap(i, n)">{{ n }}</button> }</div></div>
-      } @empty { <p>{{ loaded() ? "Your coach hasn't added your exercises yet." : 'Loading…' }}</p> }
-      @if (items().length) { <p class="s">{{ done() }} of {{ total() }} sets done. Three workouts a week is the goal, on any days that suit you.</p> }
+    <section class="pan"><h2>{{ heading() }}</h2>
+      @if (!loaded()) { <p>Loading…</p> }
+      @else if (showing(); as w) {
+        @if (w.kind === 'hotel') { <p class="s">Hotel version, about 15 minutes: 2 sets of each. Bodyweight or a band is fine.</p> }
+        @if (w.kind === 'short') { <p class="s">10-minute version: 1 set of each.</p> }
+        @if (low() && w.kind === 'full') { <p class="s">Low energy today, so 2 sets of each.</p> }
+        @for (i of list(); track i.id) {
+          <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span></div>
+            <div class="sq">@for (n of range(shown(i)); track n) { <button [attr.aria-pressed]="(sets()[i.id] ?? 0) >= n" [attr.aria-label]="i.name + ', set ' + n" [disabled]="busy() || paused" (click)="tap(i, n)">{{ n }}</button> }</div></div>
+        } @empty { <p>{{ items().length ? "Your coach hasn't added exercises for this workout yet." : "Your coach hasn't added your exercises yet." }}</p> }
+      } @else { <p>No workout today. Rest, walk, or do a short one if you feel like it.</p><button [disabled]="paused || !items().length" (click)="anyway.set(true)">Do 10 minutes anyway</button> }
     </section>
     <div class="col">
-      <section class="pan"><h2>Energy today</h2><div class="sq">@for (n of range(5); track n) { <button [attr.aria-pressed]="day().energy === n" [attr.aria-label]="'Energy ' + n + ' of 5'" [disabled]="busy()" (click)="energy(n)">{{ n }}</button> }</div><small>1 is drained, 5 is great. On a 1 or 2, do fewer sets.</small></section>
+      <section class="pan"><h2>Energy today</h2><div class="sq">@for (n of range(5); track n) { <button [attr.aria-pressed]="day().energy === n" [attr.aria-label]="'Energy ' + n + ' of 5'" [disabled]="busy()" (click)="energy(n)">{{ n }}</button> }</div><small>1 is drained, 5 is great. On a 1 or 2, your workout shows fewer sets.</small></section>
       <section class="pan"><h2>Habits</h2><div class="row">@for (h of habits; track h[0]) { <button [attr.aria-pressed]="day().habits.includes(h[0])" [disabled]="busy()" (click)="habit(h[0])">{{ h[1] }}</button> }</div></section>
       <section class="pan"><h2>Pain or stiffness</h2>
         @if (pain().length) { <p>Your coach has been told and will check it before your next workout.</p> } @else { <p class="s">Tap where it hurts. Your coach will see it.</p> }
@@ -27,13 +37,47 @@ const HABITS = [['sleep', 'Slept 7 hours'], ['steps', '8,000 steps'], ['protein'
   </div>
 </main>` })
 export class Today extends Page {
-  readonly habits = HABITS; readonly now = new Date(); private readonly date = today();
+  readonly habits = HABITS; readonly now = new Date(); private readonly date = today(); readonly paused = this.api.me()!.status === 'paused';
   readonly week = Math.max(1, Math.floor((Date.now() - Date.parse(this.api.me()!.started_on)) / 6048e5) + 1);
+  readonly todayIdx = (new Date().getDay() + 6) % 7; private readonly dates = [0, 1, 2, 3, 4, 5, 6].map(i => today(this.todayIdx - i));   // Monday first
   readonly items = signal<Item[]>([]); readonly sets = signal<Record<number, number>>({}); readonly day = signal<Day>({ energy: null, habits: [] }); readonly pain = signal<string[]>([]); readonly loaded = signal(false);
-  readonly total = computed(() => this.items().reduce((a, i) => a + i.sets, 0)); readonly done = computed(() => this.items().reduce((a, i) => a + (this.sets()[i.id] ?? 0), 0));
+  readonly states = signal<Record<string, State>>({}); readonly logs = signal<{ day: string; item_id: number }[]>([]); readonly anyway = signal(false);
+
+  private readonly split = computed(() => this.items().some(i => i.workout !== 1));
+  readonly slots = computed(() => {
+    const workout = new Map(this.items().map(i => [i.id, i.workout]));
+    const logs = this.logs().filter(l => workout.has(l.item_id) && this.dates.includes(l.day)).map(l => ({ day: this.dates.indexOf(l.day), workout: workout.get(l.item_id)! }));
+    return plan(this.dates.map(d => this.states()[d] ?? 'free'), this.todayIdx, finished(logs, this.split()));
+  });
+  readonly days = computed(() => this.dates.map((_, i) => {
+    const w = this.slots().findIndex(s => s?.day === i), s = this.slots()[w], state = this.states()[this.dates[i]] ?? 'free';
+    const work = !s ? '' : s.done ? 'Done' : s.kind === 'full' ? `Workout ${w + 1}` : s.kind === 'hotel' ? 'Hotel 15 min' : '10 min';
+    return { i, name: NAMES[i].slice(0, 3), state: STATE[state], work, label: `${NAMES[i]}, ${STATE[state]}${work ? ', ' + work : ''}${i < this.todayIdx ? '' : '. Tap to change'}` };
+  }));
+  readonly summary = computed(() => {
+    const s = this.slots().filter(x => x !== null), short = s.filter(x => x!.kind !== 'full').length, n = ['No', 'One', 'Two', 'Three'][s.length];
+    return s.length < 3 ? `${n} workout${s.length === 1 ? '' : 's'} fit the rest of this week. That still counts.` : short ? `Still three workouts. ${short > 1 ? short + ' are' : 'One is'} shorter, because the week is full.` : 'Three full workouts this week.';
+  });
+  // Today's workout, or a 10-minute one if the member asks for it on a rest day.
+  readonly showing = computed(() => {
+    const w = this.slots().findIndex(s => s?.day === this.todayIdx);
+    if (w >= 0) return { n: w + 1, kind: this.slots()[w]!.kind };
+    if (!this.anyway()) return null;
+    const next = this.slots().findIndex(s => !s?.done); return { n: next < 0 ? 1 : next + 1, kind: 'short' as Kind };
+  });
+  readonly heading = computed(() => { const w = this.showing(); return !this.loaded() ? 'Your workout' : !w ? 'Rest day' : this.split() ? `Workout ${w.n}` : 'Your workout'; });
+  readonly list = computed(() => { const w = this.showing(); return !w ? [] : this.split() ? this.items().filter(i => i.workout === w.n) : this.items(); });
+  readonly low = computed(() => (this.day().energy ?? 5) <= 2);
+  shown = (i: Item) => setsFor(i.sets, this.showing()?.kind ?? 'full', this.day().energy);
   range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
-  constructor() { super(); const id = this.api.me()!.id; void this.run(async () => { const [i, s, d, p] = await Promise.all([this.api.items(id), this.api.sets(this.date), this.api.day(this.date), this.api.openPain(id)]); this.items.set(i); this.sets.set(s); this.day.set(d); this.pain.set(p); this.loaded.set(true); }); }
-  tap(i: Item, n: number) { const v = this.sets()[i.id] === n ? n - 1 : n; void this.run(async () => { await this.api.saveSets(this.date, i.id, v); this.sets.update(s => ({ ...s, [i.id]: v })); }); }
+
+  constructor() { super(); const id = this.api.me()!.id; void this.run(async () => {
+    const [i, s, d, p, st, l] = await Promise.all([this.api.items(id), this.api.sets(this.date), this.api.day(this.date), this.api.openPain(id), this.api.weekStates(this.dates[0], this.dates[6]), this.api.weekLogs(this.dates[0])]);
+    this.items.set(i); this.sets.set(s); this.day.set(d); this.pain.set(p); this.states.set(st); this.logs.set(l); this.loaded.set(true); }); }
+  cycle(i: number) { const day = this.dates[i], next = NEXT[this.states()[day] ?? 'free']; void this.run(async () => { await this.api.saveState(day, next); this.states.update(s => ({ ...s, [day]: next })); }); }
+  tap(i: Item, n: number) { const v = this.sets()[i.id] === n ? n - 1 : n; void this.run(async () => {
+    await this.api.saveSets(this.date, i.id, v); this.sets.update(s => ({ ...s, [i.id]: v }));
+    this.logs.update(l => [...l.filter(x => !(x.day === this.date && x.item_id === i.id)), ...(v > 0 ? [{ day: this.date, item_id: i.id }] : [])]); }); }
   energy(n: number) { this.save({ ...this.day(), energy: n }); }
   habit(h: string) { const d = this.day(); this.save({ ...d, habits: d.habits.includes(h) ? d.habits.filter(x => x !== h) : [...d.habits, h] }); }
   // The warning shows at once, even if saving fails or is slow.

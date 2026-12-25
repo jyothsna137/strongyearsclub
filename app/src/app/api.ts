@@ -1,9 +1,10 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { State } from './planner';
 
 export type Plan = 'basic' | 'premium' | 'pro';
 export type Profile = { id: string; name: string; role: 'member' | 'coach'; plan: Plan; status: 'active' | 'paused' | 'left'; started_on: string; ai_consent: boolean };
-export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number };
+export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number; workout: number };
 export type Day = { energy: number | null; habits: string[] };
 export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft'; member_id: string; name: string; detail: string; ref: number | null };
 export type Draft = { id: number; member_id: string; body: string; week_start: string };
@@ -53,7 +54,7 @@ export class Api {
   async finishSecondStep(factorId: string, code: string) { const { error } = await this.db.auth.mfa.challengeAndVerify({ factorId, code }); if (error) throw new Error('That code did not match. Use the newest one.'); }
 
   // ---- member ----
-  items = async (member: string) => this.take(await this.db.from('plan_items').select('*').eq('member_id', member).eq('active', true).order('position').order('id')) as Item[];
+  items = async (member: string) => this.take(await this.db.from('plan_items').select('*').eq('member_id', member).eq('active', true).order('workout').order('position').order('id')) as Item[];
   async sets(day: string): Promise<Record<number, number>> { const r = this.take(await this.db.from('workout_logs').select('item_id,sets_done').eq('member_id', this.me()!.id).eq('day', day)) as { item_id: number; sets_done: number }[]; return Object.fromEntries(r.map(x => [x.item_id, x.sets_done])); }
   async day(day: string): Promise<Day> { return (this.take(await this.db.from('day_logs').select('energy,habits').eq('member_id', this.me()!.id).eq('day', day).maybeSingle()) as Day | null) ?? { energy: null, habits: [] }; }
   saveSets = async (day: string, item_id: number, sets_done: number) => this.take(await this.db.from('workout_logs').upsert({ member_id: this.me()!.id, day, item_id, sets_done }));
@@ -61,6 +62,9 @@ export class Api {
   reportPain = async (area: string) => this.take(await this.db.from('pain_reports').insert({ member_id: this.me()!.id, area }));
   openPain = async (member: string) => (this.take(await this.db.from('pain_reports').select('area').eq('member_id', member).is('closed_at', null)) as { area: string }[]).map(x => x.area);
   messages = async (member: string) => this.take(await this.db.from('messages').select('id,body,created_at').eq('member_id', member).order('created_at', { ascending: false }).limit(30)) as Message[];
+  async weekStates(from: string, to: string) { const r = this.take(await this.db.from('week_days').select('day,state').eq('member_id', this.me()!.id).gte('day', from).lte('day', to)) as { day: string; state: State }[]; return Object.fromEntries(r.map(x => [x.day, x.state])) as Record<string, State>; }
+  saveState = async (day: string, state: State) => this.take(await this.db.from('week_days').upsert({ member_id: this.me()!.id, day, state }));
+  weekLogs = async (from: string) => this.take(await this.db.from('workout_logs').select('day,item_id').eq('member_id', this.me()!.id).gte('day', from).gt('sets_done', 0)) as { day: string; item_id: number }[];
   async workoutDays(member: string, since: string) { const r = this.take(await this.db.from('workout_logs').select('day').eq('member_id', member).gte('day', since).gt('sets_done', 0)) as { day: string }[]; return new Set(r.map(x => x.day)); }
   async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
 

@@ -22,12 +22,12 @@ async function rest(req, url, body) {
   const where = []; let order = '', cols = '*', limit = '';
   for (const [k, v] of url.searchParams) {
     if (k === 'select') cols = v === '*' ? '*' : v.split(',').map(id).join(','); else if (k === 'order') order = ' order by ' + v.split(',').map(o => { const [c, d] = o.split('.'); return id(c) + (d === 'desc' ? ' desc' : '') }).join(','); else if (k === 'limit') limit = ` limit ${+v}`;
-    else if (k === 'columns' || k === 'on_conflict') continue; else { const [op, ...r] = v.split('.'), x = r.join('.'); where.push(op === 'is' ? `${id(k)} is null` : `${id(k)} ${{ eq: '=', gte: '>=', gt: '>' }[op]} ${val(x)}`); }
+    else if (k === 'columns' || k === 'on_conflict') continue; else { const [op, ...r] = v.split('.'), x = r.join('.'); where.push(op === 'is' ? `${id(k)} is null` : `${id(k)} ${{ eq: '=', gte: '>=', gt: '>', lte: '<=', lt: '<' }[op]} ${val(x)}`); }
   }
   const w = where.length ? ' where ' + where.join(' and ') : '';
   if (req.method === 'GET') return (await as(db, me, t => t.query(`select ${cols} from ${id(table)}${w}${order}${limit}`, p))).rows;
   if (req.method === 'PATCH') { const set = Object.entries(body).map(([k, v]) => `${id(k)}=${val(v)}`).join(','); await as(db, me, t => t.query(`update ${id(table)} set ${set}${w}`, p)); return null; }
-  const e = Object.entries(body), keys = { workout_logs: ['member_id', 'day', 'item_id'], day_logs: ['member_id', 'day'], coach_notes: ['member_id'] }[table], up = (req.headers.prefer ?? '').includes('merge-duplicates');
+  const e = Object.entries(body), keys = { workout_logs: ['member_id', 'day', 'item_id'], day_logs: ['member_id', 'day'], coach_notes: ['member_id'], week_days: ['member_id', 'day'] }[table], up = (req.headers.prefer ?? '').includes('merge-duplicates');
   await as(db, me, t => t.query(`insert into ${id(table)}(${e.map(([k]) => id(k))}) values (${e.map(([, v]) => val(v))})${up ? ` on conflict (${keys}) do update set ${e.filter(([k]) => !keys.includes(k)).map(([k]) => `${id(k)}=excluded.${id(k)}`)}` : ''}`, p)); return null;
 }
 async function auth(req, url, body) {
