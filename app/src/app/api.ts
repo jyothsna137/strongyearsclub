@@ -5,6 +5,10 @@ import type { State } from './planner';
 export type Plan = 'basic' | 'premium' | 'pro';
 export type Profile = { id: string; name: string; role: 'member' | 'coach'; plan: Plan; status: 'active' | 'paused' | 'left'; started_on: string; ai_consent: boolean };
 export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number; workout: number; video_id?: number | null };
+export type Kind = 'group' | 'one_to_one' | 'call';
+export type OpenSession = { id: number; kind: Kind; title: string; starts_at: string; minutes: number; places_left: number; booked: boolean; link: string | null };
+export type Slot = { id: number; kind: Kind; title: string; starts_at: string; minutes: number; capacity: number; min_plan: Plan; cancelled: boolean; link: string | null; booked: string[] };
+export const KINDS: Record<Kind, string> = { group: 'Group session', one_to_one: 'One-to-one session', call: 'Private call' };
 export type Video = { id: number; title: string; path: string; min_plan: Plan };
 export type Day = { energy: number | null; habits: string[] };
 export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete'; member_id: string; name: string; detail: string; ref: number | null };
@@ -74,6 +78,9 @@ export class Api {
   // Videos: the list holds only what this person may watch, and a link works for one hour.
   videos = async () => this.take(await this.db.from('videos').select('id,title,path,min_plan').order('title')) as Video[];
   async videoLink(path: string) { const { data, error } = await this.db.storage.from('videos').createSignedUrl(path, 3600); if (error || !data) throw new Error('The video did not load. Check your connection and try again.'); return data.signedUrl; }
+  openSessions = async () => this.take(await this.db.rpc('open_sessions')) as OpenSession[];
+  async book(session: number) { const { error } = await this.db.rpc('book_session', { session }); if (error) throw new Error(/filled up|no longer on|already started|plan does not include/.test(error.message) ? error.message : 'The booking did not go through. Check your connection and try again.'); }
+  async unbook(session: number) { const { error } = await this.db.rpc('cancel_booking', { session }); if (error) throw new Error(/already started/.test(error.message) ? error.message : 'The cancellation did not go through. Check your connection and try again.'); }
   async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
 
   // ---- coach ----
@@ -98,6 +105,10 @@ export class Api {
     if (error) { await this.db.storage.from('videos').remove([path]); throw new Error('The video was not saved. Please try again.'); }
   }
   async removeVideo(v: Video) { this.take(await this.db.from('videos').delete().eq('id', v.id)); await this.db.storage.from('videos').remove([v.path]); }
+  slots = async () => this.take(await this.db.rpc('coach_sessions')) as Slot[];
+  async openSlot(x: { session_kind: Kind; session_title: string; starts: string; length_minutes: number; places: number; plan_needed: Plan; link: string }) {
+    const { error } = await this.db.rpc('open_session', x); if (error) throw new Error(/future/.test(error.message) ? error.message : /check constraint/.test(error.message) ? 'Check the details: one-to-one sessions and calls have 1 place, and the link must start with https://.' : 'The session was not saved. Check your connection and try again.'); }
+  cancelSlot = async (session: number) => this.take(await this.db.rpc('cancel_session', { session }));
   deleteMember = (member: string) => this.call('delete-member', { member });
   makeDrafts = () => this.call('weekly-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
 

@@ -6,6 +6,6 @@ import { Api } from './api';
 <router-outlet />` })
 export class App {
   readonly api = inject(Api); private readonly router = inject(Router);
-  readonly member = [['/today', 'Today'], ['/progress', 'Progress'], ['/account', 'Account']]; readonly coach = [['/coach', 'Today'], ['/coach/drafts', 'Notes'], ['/coach/members', 'Members'], ['/coach/videos', 'Videos']];
+  readonly member = [['/today', 'Today'], ['/progress', 'Progress'], ['/sessions', 'Sessions'], ['/account', 'Account']]; readonly coach = [['/coach', 'Today'], ['/coach/drafts', 'Notes'], ['/coach/members', 'Members'], ['/coach/sessions', 'Sessions'], ['/coach/videos', 'Videos']];
   async out() { await this.api.signOut(); await this.router.navigateByUrl('/login'); }
 }

@@ -8,6 +8,8 @@ const asha = await person(db, 'asha@example.com', 'Asha', 'member', { days: 30, 
 for (const [m, n, s, r, k] of [[asha, 'Goblet squat', 3, '10', 16], [asha, 'Incline push-up', 3, '8', null], [asha, 'One-arm row', 3, '10', 12], [karan, 'Bodyweight squat', 3, '12', null]]) await db.query('insert into plan_items(member_id,name,sets,reps,kg) values ($1,$2,$3,$4,$5)', [m, n, s, r, k]);
 for (const d of [1, 3, 8, 10, 12, 16, 22]) await db.query('insert into workout_logs select $1, current_date - $2::int, id, 3 from plan_items where member_id=$1', [asha, d]);
 await db.query(`insert into workout_logs select $1, current_date - 6, id, 3 from plan_items where member_id=$1`, [karan]);
+await db.query(`insert into sessions(kind,title,starts_at,minutes,capacity,min_plan) values ('group','Weekend strength class',date_trunc('day',now()) + interval '2 days 1 hour 30 minutes',45,6,'premium')`);
+await db.query(`insert into session_links select id,'https://meet.example.com/demo' from sessions`);
 
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 const user = u => ({ id: u.id, email: u.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2027-01-01T00:00:00Z', factors: factors.has(u.id) ? [factors.get(u.id)] : [] });

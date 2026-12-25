@@ -12,7 +12,7 @@ await q(C, `insert into coach_notes(member_id,body) values ($1,'private')`, [a])
 await q({ role: 'service_role' }, `insert into ai_drafts(member_id,kind,week_start,body) values ($1,'weekly',current_date,'Draft text')`, [a]);
 await q(A, `insert into week_days values ($1,current_date,'travel')`, [a]);
 await q(A, 'select ask_deletion()');
-const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests'];
+const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests', 'bookings'];
 
 test('a visitor who is not signed in reads nothing', async () => { for (const t of tables) await denied(null, `select * from ${t}`) });
 test('a member cannot read another member', async () => { for (const t of tables) { const rows = await q(B, `select * from ${t}`); assert.ok(rows.every(r => (r.member_id ?? r.id) === b), t) } });
@@ -151,4 +151,53 @@ test('videos: an exercise can point to a video, and removing the video keeps the
   await q(C, 'update plan_items set video_id=$1 where id=$2', [v, item]);
   await q(A, 'update plan_items set video_id=null where id=$1', [item]); assert.equal((await q(A, 'select video_id from plan_items where id=$1', [item]))[0].video_id, v);
   await q(C, 'delete from videos where id=$1', [v]); assert.equal((await q(A, 'select video_id from plan_items where id=$1', [item]))[0].video_id, null);
+});
+test('sessions: visitors and coaches without the second step see and change nothing', async () => {
+  const g = (await q(C, `insert into sessions(kind,title,starts_at,capacity) values ('group','Strength class',now()+interval '1 day',2) returning id`))[0].id;
+  await q(C, `insert into session_links values ($1,'https://meet.example.com/abc')`, [g]);
+  for (const t of ['sessions', 'session_links', 'bookings']) { await denied(null, `select * from ${t}`); assert.equal((await q(C1, `select * from ${t}`)).length, 0, t); }
+  await denied(null, 'select * from open_sessions()'); await denied(null, `select book_session(${g})`);
+  await denied(C1, `insert into sessions(kind,title,starts_at,capacity) values ('group','x',now()+interval '1 day',5)`); await denied(C1, `insert into session_links values (${g},'https://x.example.com')`);
+  for (const sql of [`insert into sessions(kind,title,starts_at,capacity) values ('group','x',now()+interval '1 day',5)`, `insert into session_links values (${g},'https://x.example.com')`, `insert into bookings(session_id,member_id) values (${g},'${a}')`]) await denied(A, sql);
+  await q(A, `update sessions set capacity=50`); await q(A, 'delete from session_links'); assert.equal((await q(C, 'select capacity from sessions where id=$1', [g]))[0].capacity, 2); assert.equal((await q(C, 'select * from session_links')).length, 1);
+});
+test('sessions: the meeting link shows only after booking, and nobody sees who else booked', async () => {
+  const g = (await q(C, `select id from sessions where title='Strength class'`))[0].id, other = await person(db, 'o@x.test', 'O'), O = { sub: other, aal: 'aal1' };
+  let row = (await q(A, 'select * from open_sessions()')).find(x => x.id == g); assert.equal(row.link, null); assert.equal(row.places_left, 2); assert.equal((await q(A, 'select * from session_links')).length, 0);
+  await q(A, `select book_session(${g})`); await q(A, `select book_session(${g})`);
+  row = (await q(A, 'select * from open_sessions()')).find(x => x.id == g); assert.equal(row.booked, true); assert.equal(row.link, 'https://meet.example.com/abc'); assert.equal(row.places_left, 1);
+  assert.equal((await q(A, 'select * from session_links')).length, 1);
+  const seen = (await q(O, 'select * from open_sessions()')).find(x => x.id == g); assert.equal(seen.link, null); assert.equal(seen.booked, false); assert.deepEqual(Object.keys(seen).sort(), ['booked', 'id', 'kind', 'link', 'minutes', 'places_left', 'starts_at', 'title']);
+  assert.equal((await q(O, 'select * from bookings')).length, 0); await q(O, `select cancel_booking(${g})`); assert.equal((await q(C, 'select * from bookings where session_id=$1', [g])).length, 1);
+  await q(O, `select book_session(${g})`); const third = await person(db, 't3@x.test', 'T3');
+  await assert.rejects(q({ sub: third, aal: 'aal1' }, `select book_session(${g})`), /just filled up/);
+  await q(A, `select cancel_booking(${g})`); await q({ sub: third, aal: 'aal1' }, `select book_session(${g})`);
+});
+test('sessions: plans, paused members, cancelled and past sessions are all refused', async () => {
+  const basic = (await q(C, `select id from profiles where name='Bas'`))[0].id, one = (await q(C, `insert into sessions(kind,title,starts_at,capacity,min_plan) values ('one_to_one','Pro 1:1',now()+interval '2 days',1,'pro') returning id`))[0].id;
+  assert.ok(!(await q(A, 'select * from open_sessions()')).some(x => x.id == one)); await assert.rejects(q(A, `select book_session(${one})`), /plan does not include/);
+  const g = (await q(C, `select id from sessions where title='Strength class'`))[0].id; await assert.rejects(q({ sub: basic, aal: 'aal1' }, `select book_session(${g})`), /plan does not include/);
+  await denied(B, `select book_session(${g})`);
+  const off = (await q(C, `insert into sessions(kind,title,starts_at,capacity,cancelled) values ('group','Off',now()+interval '1 day',5,true) returning id`))[0].id; await assert.rejects(q(A, `select book_session(${off})`), /no longer on/);
+  const past = (await q(C, `insert into sessions(kind,title,starts_at,capacity) values ('group','Past',now()-interval '1 hour',5) returning id`))[0].id; await assert.rejects(q(A, `select book_session(${past})`), /already started/);
+  await assert.rejects(q(C, `insert into sessions(kind,title,starts_at,capacity) values ('one_to_one','x',now()+interval '1 day',3)`), /check constraint/);
+  await assert.rejects(q(C, `insert into session_links values (${one},'javascript:alert(1)')`), /check constraint/);
+});
+test('sessions: 20 people booking a 5-place class at the same moment never get more than 5 places', async () => {
+  const s = (await q(C, `insert into sessions(kind,title,starts_at,capacity) values ('group','Busy class',now()+interval '3 days',5) returning id`))[0].id;
+  const people = await Promise.all(Array.from({ length: 20 }, (_, i) => person(db, `rush${i}@x.test`, `R${i}`)));
+  const results = await Promise.allSettled(people.map(p => q({ sub: p, aal: 'aal1' }, `select book_session(${s})`)));
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 5); assert.ok(results.filter(r => r.status === 'rejected').every(r => /just filled up/.test(r.reason.message)));
+  assert.equal((await q(C, 'select count(*)::int n from bookings where session_id=$1', [s]))[0].n, 5);
+});
+test('sessions: only a full coach opens, lists or cancels them, and cancelling tells the people who booked', async () => {
+  for (const who of [null, A, C1]) { await denied(who, `select open_session('group','x',now()+interval '1 day',45,5,'basic')`); await denied(who, 'select * from coach_sessions()'); await denied(who, 'select cancel_session(1)'); }
+  const id = (await q(C, `select open_session('group','Mobility',now()+interval '4 days',30,3,'basic','https://meet.example.com/m') id`))[0].id;
+  await assert.rejects(q(C, `select open_session('group','Late',now()-interval '1 hour',30,3,'basic')`), /future/);
+  await q(A, `select book_session(${id})`); const row = (await q(C, 'select * from coach_sessions()')).find(x => x.id == id);
+  assert.deepEqual(row.booked, ['A']); assert.equal(row.link, 'https://meet.example.com/m');
+  await q(C, `select cancel_session(${id})`); await q(C, `select cancel_session(${id})`);
+  const sent = (await q(A, 'select body from messages')).filter(m => m.body.includes('"Mobility"'));
+  assert.equal(sent.length, 1); assert.match(sent[0].body, /is cancelled\. Your coach will let you know about a new time\./);
+  assert.ok(!(await q(A, 'select * from open_sessions()')).some(x => x.id == id));
 });
