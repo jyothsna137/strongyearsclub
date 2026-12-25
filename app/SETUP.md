@@ -46,6 +46,17 @@ The Free plan keeps no backups. Until you move to Pro, run a backup on your Mac 
 
 Backups hold members' private data. Never put one in this repo, a chat, an email or a shared drive. To restore, ask a developer: a restore replaces live data, so a person decides when.
 
+## Photos and videos
+Every photo and video gets the SYC icon in the bottom-right corner, in natural colour. One command does it. Results go to `StrongYearsClub-media/ready` in your home folder.
+1. **Once:** `brew install ffmpeg webp`, Google Chrome installed, and `npm install` in this folder.
+2. From the main folder:
+   - **Photo:** `node app/media/media.mjs photo ~/Desktop/photo.jpg`. Resized for the web, with the icon.
+   - **Exercise video:** `node app/media/media.mjs video ~/Desktop/squat.mov "Goblet squat" "3 sets of 10"`. Adds a 2-second opening card, the exercise name for the first 4 seconds, the icon throughout and a 2-second closing card. It also makes a cover image for YouTube.
+   - **Client story card:** `node app/media/media.mjs story ~/Desktop/face.jpg "Their exact words" "First name" "Job" "Plan"`. Only with the client's written agreement to use their words, photo and the SYC logo. Never edit their words.
+3. **Filming:** the same plain dark wall each time, the SYC T-shirt, landscape, whole body in frame, phone at hip height, light from the front.
+
+Keep originals and client photos in your home folder, never in this repo. Upload exercise videos to YouTube as **Unlisted**.
+
 ## What is where
 | Folder | What |
 |---|---|

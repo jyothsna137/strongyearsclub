@@ -1,0 +1,108 @@
+// SYC photos and videos: natural colour, the SYC icon bottom-right, plus a video cover, an exercise label,
+// opening and closing cards, and a client story card. Needs: brew install ffmpeg webp, Google Chrome, npm install in app/.
+//   node app/media/media.mjs photo <file>
+//   node app/media/media.mjs video <file> "<exercise>" "<detail, e.g. 3 sets of 10>"
+//   node app/media/media.mjs story <photo> "<client's exact words>" "<first name>" "<job>" "<plan>"
+// Results go to ~/StrongYearsClub-media/ready. Originals and client photos never go into this repo.
+import { spawnSync } from 'node:child_process'; import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os'; import { basename, extname, join, resolve } from 'node:path'; import { pathToFileURL } from 'node:url';
+
+export const BRAND = { black: '#121513', panel: '#1D2A24', green: '#1E4D40', gold: '#E2BD76', ink: '#F3F2EC', soft: '#BFC8C1' };
+export const SIZE = { photo: 0.25, video: 0.18, margin: 0.03, opacity: 0.7 };   // icon width as a share of the shorter side
+const ROOT = new URL('../../', import.meta.url), CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const OUT = process.env.SYC_MEDIA_OUT || join(homedir(), 'StrongYearsClub-media', 'ready');
+const icon = () => readFileSync(new URL('brand/strong-years-club-icon.svg', ROOT), 'utf8').replace('<svg ', '<svg width="100%" height="100%" ');
+export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const font = (f, w) => pathToFileURL(resolve(new URL('app/node_modules/@fontsource/', ROOT).pathname, f, 'files', `${f}-latin-${w}-normal.woff2`)).href;
+const page = (w, h, body, bg = 'transparent') => `<!doctype html><html><head><style>
+@font-face{font-family:N;src:url(${font('newsreader', 500)})}@font-face{font-family:S;src:url(${font('source-sans-3', 400)})}@font-face{font-family:S;font-weight:700;src:url(${font('source-sans-3', 700)})}
+*{box-sizing:border-box}html,body{margin:0;width:${w}px;height:${h}px;overflow:hidden;background:${bg};color:${BRAND.ink};font-family:S}</style></head><body>${body}</body></html>`;
+
+// ---- templates (pure, tested) ----
+export const iconHtml = w => page(w, Math.round(w * 470 / 390), icon());
+export const labelHtml = (w, h, name, detail) => page(w, h, `<div style="position:absolute;left:4vmin;bottom:17vmin;max-width:80vw;background:${BRAND.green}ee;border-left:1.2vmin solid ${BRAND.gold};border-radius:1.4vmin;padding:2.2vmin 3.4vmin">
+  <div style="font:500 6.2vmin/1.1 N">${esc(name)}</div>${detail ? `<div style="font:400 3.6vmin S;color:${BRAND.gold};margin-top:.8vmin">${esc(detail)}</div>` : ''}</div>`);
+export const cardHtml = (w, h, closing) => page(w, h, `<div style="height:100%;display:grid;place-content:center;justify-items:center;gap:3vmin;text-align:center">
+  <div style="width:22vmin;height:26.5vmin">${icon()}</div><div style="font:500 7vmin N">Strong Years Club</div>
+  <div style="font:400 3.6vmin S;color:${BRAND.gold}">${closing ? 'strongyearsclub.com · Book a free call' : 'Busy life. Strong years.'}</div></div>`, BRAND.black);
+export const coverHtml = (frame, name, detail) => page(1280, 720, `<div style="position:absolute;inset:0;background:${BRAND.black}"></div>
+  <img src="${frame}" style="position:absolute;right:0;top:0;width:58%;height:100%;object-fit:cover;clip-path:polygon(22% 0,100% 0,100% 100%,0 100%)">
+  <div style="position:absolute;inset:0;background:${BRAND.green};clip-path:polygon(0 0,55% 0,42% 100%,0 100%)"></div>
+  <div style="position:absolute;left:70px;top:140px;width:470px"><div style="font:700 26px S;letter-spacing:.14em;color:${BRAND.gold}">WATCH HOW</div>
+    <div style="font:500 92px/1.02 N;margin:18px 0 24px">${esc(name)}</div><div style="font:400 32px S;color:${BRAND.soft}">${esc(detail)}</div>
+    <div style="margin-top:36px;width:120px;height:6px;background:${BRAND.gold};border-radius:3px"></div></div>
+  <div style="position:absolute;left:70px;bottom:50px;display:flex;align-items:center;gap:16px;font:700 26px S"><div style="width:52px;height:62px">${icon()}</div>Strong Years Club</div>
+  <div style="position:absolute;right:28px;bottom:24px;width:96px;height:116px;opacity:${SIZE.opacity}">${icon()}</div>`);
+export const storyHtml = (photo, words, name, job, plan) => {
+  const size = words.length > 220 ? 40 : words.length > 120 ? 48 : 58;
+  return page(1080, 1350, `<div style="height:100%;padding:70px;background:${BRAND.black}"><div style="height:100%;border:3px solid ${BRAND.gold};border-radius:28px;background:${BRAND.panel};padding:70px;display:grid;align-content:space-between">
+  <div style="font:700 28px S;letter-spacing:.16em;color:${BRAND.gold}">CLIENT STORY</div>
+  <div><div style="font:500 150px/.6 N;color:${BRAND.gold}">&ldquo;</div><div style="font:500 ${size}px/1.25 N">${esc(words)}</div></div>
+  <div style="display:flex;align-items:center;gap:30px"><img src="${photo}" style="width:170px;height:170px;border-radius:50%;object-fit:cover;border:4px solid ${BRAND.gold}">
+    <div><div style="font:700 40px S">${esc(name)}</div><div style="font:400 32px S;color:${BRAND.soft}">${esc(job)} · ${esc(plan)}</div></div></div>
+  <div style="display:flex;justify-content:space-between;align-items:end;font:400 24px S;color:${BRAND.soft}"><span>Shared with their written permission.<br>Every person's results are different.</span><div style="width:90px;height:108px">${icon()}</div></div>
+  </div></div>`);
+};
+// Fit inside a long side of `max`, keeping even numbers for video.
+export const fit = (w, h, max) => { const k = Math.min(1, max / Math.max(w, h)), e = n => Math.max(2, Math.round(n * k / 2) * 2); return [e(w), e(h)]; };
+
+// ---- tools ----
+function run(cmd, args) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8' });
+  if (r.error?.code === 'ENOENT') throw new Error(`${basename(cmd)} is missing. Run: brew install ffmpeg webp   (Chrome: install Google Chrome)`);
+  if (r.status !== 0) throw new Error(`${basename(cmd)} failed: ${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
+  return r.stdout;
+}
+let dir; const tmp = () => dir ??= mkdtempSync(join(tmpdir(), 'syc-media-'));
+function shot(html, w, h, out) {
+  const f = join(tmp(), `${basename(out)}.html`); writeFileSync(f, html);
+  run(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', '--default-background-color=00000000', `--user-data-dir=${join(tmp(), 'chrome')}`, `--window-size=${w},${h}`, `--screenshot=${out}`, pathToFileURL(f).href]);
+  return out;
+}
+const dims = png => { const b = readFileSync(png); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+function frame(file, at, out) { run('ffmpeg', ['-v', 'error', '-y', '-ss', String(at), '-i', file, '-frames:v', '1', out]); return out; }   // follows phone rotation
+const name = (file, suffix, ext) => join(OUT, `${basename(file, extname(file))}${suffix}.${ext}`);
+
+function photo(file) {
+  const [w0, h0] = dims(frame(file, 0, join(tmp(), 'in.png'))), [w, h] = fit(w0, h0, 1600), s = Math.min(w, h);
+  const iw = Math.round(s * SIZE.photo), m = Math.round(s * SIZE.margin), wm = shot(iconHtml(iw), iw, Math.round(iw * 470 / 390), join(tmp(), 'wm.png'));
+  const png = join(tmp(), 'out.png'), out = name(file, '-syc', 'webp');
+  run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x121513:s=${w}x${h}`, '-i', join(tmp(), 'in.png'), '-i', wm, '-filter_complex',
+    `[1]scale=${w}:${h}[p];[0][p]overlay[b];[2]format=rgba,colorchannelmixer=aa=${SIZE.opacity}[i];[b][i]overlay=W-w-${m}:H-h-${m}`, '-frames:v', '1', png]);
+  run('cwebp', ['-quiet', '-q', '82', png, '-o', out]); return [out];
+}
+
+function video(file, exercise, detail = '') {
+  if (!exercise) throw new Error('Give the exercise name, for example: video squat.mov "Goblet squat" "3 sets of 10"');
+  const [w0, h0] = dims(frame(file, 0, join(tmp(), 'first.png'))), [w, h] = fit(w0, h0, 1920), s = Math.min(w, h);
+  const iw = Math.round(s * SIZE.video), m = Math.round(s * SIZE.margin);
+  const wm = shot(iconHtml(iw), iw, Math.round(iw * 470 / 390), join(tmp(), 'wm.png')), label = shot(labelHtml(w, h, exercise, detail), w, h, join(tmp(), 'label.png'));
+  const open = shot(cardHtml(w, h, false), w, h, join(tmp(), 'open.png')), close = shot(cardHtml(w, h, true), w, h, join(tmp(), 'close.png'));
+  const sound = run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file]).trim() !== '';
+  const v = `scale=${w}:${h},setsar=1,fps=30,format=yuv420p`, card = i => `[${i}]${v},trim=duration=2,setpts=PTS-STARTPTS`;
+  const a = sound ? ';[1:a]aresample=48000,aformat=channel_layouts=stereo[ma];aevalsrc=0:c=stereo:s=48000:d=2[ia];aevalsrc=0:c=stereo:s=48000:d=2[oa]' : '';
+  const graph = `${card(0)}[iv];[1:v]${v}[m];[3]format=rgba,colorchannelmixer=aa=${SIZE.opacity}[w];[m][w]overlay=W-w-${m}:H-h-${m}[m1];[m1][4]overlay=0:0:enable='lt(t,4)'[mv];${card(2)}[ov]${a};` +
+    (sound ? '[iv][ia][mv][ma][ov][oa]concat=n=3:v=1:a=1[v][a]' : '[iv][mv][ov]concat=n=3:v=1:a=0[v]');
+  const out = name(file, '-syc', 'mp4');
+  run('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-t', '2', '-i', open, '-i', file, '-loop', '1', '-t', '2', '-i', close, '-i', wm, '-i', label, '-filter_complex', graph,
+    '-map', '[v]', ...(sound ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '128k'] : []), '-c:v', 'libx264', '-crf', '20', '-preset', 'medium', '-movflags', '+faststart', out]);
+  const length = Number(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])) || 3;
+  const still = frame(file, (length * 0.3).toFixed(2), join(tmp(), 'cover-frame.png'));
+  return [out, shot(coverHtml(pathToFileURL(still).href, exercise, detail), 1280, 720, name(file, '-cover', 'png'))];
+}
+
+function story(file, words, first, job, plan) {
+  if (![words, first, job, plan].every(x => x && x.trim())) throw new Error('Give the photo, the client\'s exact words, first name, job and plan, each in quotes.');
+  const p = join(tmp(), 'face.png'); frame(file, 0, p);
+  return [shot(storyHtml(pathToFileURL(p).href, words.trim(), first.trim(), job.trim(), plan.trim()), 1080, 1350, join(OUT, `story-${first.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`))];
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const [kind, file, ...rest] = process.argv.slice(2), jobs = { photo, video, story };
+  try {
+    if (!jobs[kind] || !file) throw new Error('Use: photo <file> | video <file> "<exercise>" "<detail>" | story <photo> "<words>" "<first name>" "<job>" "<plan>"');
+    if (!existsSync(file)) throw new Error(`Can't find ${file}. Check the name and folder, then try again.`);
+    mkdirSync(OUT, { recursive: true });
+    for (const f of jobs[kind](file, ...rest)) console.log(`Ready: ${f}`);
+  } catch (e) { console.error(e.message); process.exitCode = 1; } finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
+}
