@@ -47,6 +47,12 @@ async function auth(req, url, body) {
 }
 async function fn(req, url, body) {
   await as(db, claims(req), t => t.query('select * from coach_today()'));   // same gate as the real functions
+  if (url.pathname.endsWith('create-payment-link')) {   // pretend Razorpay: a link that opens the demo pay page below
+    if (!(+body.rupees >= 1) || !body.purpose?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.until ?? '')) throw Object.assign(new Error('Check the amount, what it is for and the date it covers until.'), { status: 400 });
+    const n = (await db.query(`insert into payments(member_id,amount_paise,purpose,covers_until,method) values ($1,$2,$3,$4,'razorpay') returning id`, [body.member, Math.round(body.rupees * 100), body.purpose.trim(), body.until])).rows[0].id;
+    await db.query(`update payments set link_id = $1, link_url = $2 where id = $3`, [`plink_demo_${n}`, `https://rzp.io/i/demo${n}`, n]);
+    return { url: `${ORIGIN}/demo-pay/plink_demo_${n}` };
+  }
   if (url.pathname.endsWith('delete-member')) {   // same checks as the real function
     if (!(await db.query(`select 1 from profiles p join data_requests d on d.member_id = p.id where p.id = $1 and p.role = 'member'`, [body.member])).rows.length) throw Object.assign(new Error('This member has not asked for deletion. Ask them to do it under My account.'), { status: 400 });
     await db.query('delete from auth.users where id = $1', [body.member]); return { deleted: true };
@@ -77,6 +83,11 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`window.SYC={url:${JSON.stringify(ORIGIN)},key:"demo"}`); }
     if (url.pathname.startsWith('/storage/v1/object/')) return await storage(req, url, res);
+    if (url.pathname.startsWith('/demo-pay/')) {   // what Razorpay's signed webhook does once the member pays, through the same database function
+      const link = url.pathname.slice(10), p = (await db.query('select amount_paise from payments where link_id = $1', [link])).rows[0];
+      const r = p ? (await as(db, { role: 'service_role' }, t => t.query('select record_razorpay($1, $2, $3, $4, $5) r', [crypto.randomUUID(), 'payment_link.paid', link, `pay_demo_${Date.now()}`, p.amount_paise]))).rows[0].r : 'unknown link';
+      res.writeHead(200, { 'content-type': 'text/html' }); return res.end(`<!doctype html><meta name="viewport" content="width=device-width"><body style="font:18px sans-serif;padding:24px"><h1>Demo payment: ${r}</h1><p>No money moved. <a href="/">Back to the app</a></p>`);
+    }
     const api = url.pathname.startsWith('/rest/v1/') ? rest : url.pathname.startsWith('/auth/v1/') ? auth : url.pathname.startsWith('/functions/v1/') ? fn : null;
     if (api) { let t = ''; for await (const c of req) t += c; const out = await api(req, url, t ? JSON.parse(t) : null); return out === null ? send(204) : send(200, out); }
     const file = join(ROOT, normalize(url.pathname === '/' ? 'index.html' : url.pathname)); if (!file.startsWith(ROOT)) return send(403, {});

@@ -9,9 +9,11 @@ export type Kind = 'group' | 'one_to_one' | 'call';
 export type OpenSession = { id: number; kind: Kind; title: string; starts_at: string; minutes: number; places_left: number; booked: boolean; link: string | null };
 export type Slot = { id: number; kind: Kind; title: string; starts_at: string; minutes: number; capacity: number; min_plan: Plan; cancelled: boolean; link: string | null; booked: string[] };
 export const KINDS: Record<Kind, string> = { group: 'Group session', one_to_one: 'One-to-one session', call: 'Private call' };
+export type Payment = { id: number; amount_paise: number; purpose: string; covers_until: string; method: 'razorpay' | 'upi' | 'bank' | 'cash'; status: 'pending' | 'paid' | 'cancelled' | 'expired'; link_url: string | null; paid_at: string | null; created_at: string };
+export const rupees = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 export type Video = { id: number; title: string; path: string; min_plan: Plan };
 export type Day = { energy: number | null; habits: string[] };
-export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete'; member_id: string; name: string; detail: string; ref: number | null };
+export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete' | 'renew'; member_id: string; name: string; detail: string; ref: number | null };
 export type Draft = { id: number; member_id: string; body: string; week_start: string; kind: 'weekly' | 'quiet' };
 export type Message = { id: number; body: string; created_at: string };
 export type Second = { step: 'enrol' | 'code'; factor: string; qr?: string; secret?: string };
@@ -81,6 +83,7 @@ export class Api {
   openSessions = async () => this.take(await this.db.rpc('open_sessions')) as OpenSession[];
   async book(session: number) { const { error } = await this.db.rpc('book_session', { session }); if (error) throw new Error(/filled up|no longer on|already started|plan does not include/.test(error.message) ? error.message : 'The booking did not go through. Check your connection and try again.'); }
   async unbook(session: number) { const { error } = await this.db.rpc('cancel_booking', { session }); if (error) throw new Error(/already started/.test(error.message) ? error.message : 'The cancellation did not go through. Check your connection and try again.'); }
+  payments = async (member: string) => this.take(await this.db.from('payments').select('id,amount_paise,purpose,covers_until,method,status,link_url,paid_at,created_at').eq('member_id', member).order('created_at', { ascending: false })) as Payment[];
   async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
 
   // ---- coach ----
@@ -109,6 +112,8 @@ export class Api {
   async openSlot(x: { session_kind: Kind; session_title: string; starts: string; length_minutes: number; places: number; plan_needed: Plan; link: string }) {
     const { error } = await this.db.rpc('open_session', x); if (error) throw new Error(/future/.test(error.message) ? error.message : /check constraint/.test(error.message) ? 'Check the details: one-to-one sessions and calls have 1 place, and the link must start with https://.' : 'The session was not saved. Check your connection and try again.'); }
   cancelSlot = async (session: number) => this.take(await this.db.rpc('cancel_session', { session }));
+  async recordPayment(x: { member: string; rupees: number; paid_by: string; about: string; until: string }) { const { error } = await this.db.rpc('record_payment', x); if (error) throw new Error(/UPI, bank|Choose a member/.test(error.message) ? error.message : 'The payment was not saved. Check the amount and date, then try again.'); }
+  paymentLink = (x: { member: string; rupees: number; purpose: string; until: string }) => this.call('create-payment-link', x) as Promise<{ url: string }>;
   deleteMember = (member: string) => this.call('delete-member', { member });
   makeDrafts = () => this.call('weekly-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
 

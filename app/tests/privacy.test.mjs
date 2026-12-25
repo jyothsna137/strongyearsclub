@@ -12,7 +12,7 @@ await q(C, `insert into coach_notes(member_id,body) values ($1,'private')`, [a])
 await q({ role: 'service_role' }, `insert into ai_drafts(member_id,kind,week_start,body) values ($1,'weekly',current_date,'Draft text')`, [a]);
 await q(A, `insert into week_days values ($1,current_date,'travel')`, [a]);
 await q(A, 'select ask_deletion()');
-const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests', 'bookings'];
+const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests', 'bookings', 'payments'];
 
 test('a visitor who is not signed in reads nothing', async () => { for (const t of tables) await denied(null, `select * from ${t}`) });
 test('a member cannot read another member', async () => { for (const t of tables) { const rows = await q(B, `select * from ${t}`); assert.ok(rows.every(r => (r.member_id ?? r.id) === b), t) } });
@@ -200,4 +200,42 @@ test('sessions: only a full coach opens, lists or cancels them, and cancelling t
   const sent = (await q(A, 'select body from messages')).filter(m => m.body.includes('"Mobility"'));
   assert.equal(sent.length, 1); assert.match(sent[0].body, /is cancelled\. Your coach will let you know about a new time\./);
   assert.ok(!(await q(A, 'select * from open_sessions()')).some(x => x.id == id));
+});
+test('payments: visitors, other members and coaches without the second step see nothing and write nothing', async () => {
+  await q(C, `select record_payment($1, 2500, 'upi', 'Premium, 12 weeks', current_date + 80)`, [a]);
+  await denied(null, 'select * from payments'); assert.equal((await q(C1, 'select * from payments')).length, 0); assert.equal((await q(B, 'select * from payments')).length, 0);
+  assert.equal((await q(A, 'select amount_paise from payments'))[0].amount_paise, 250000);
+  for (const who of [A, B, C, C1]) { await denied(who, `insert into payments(member_id,amount_paise,purpose,covers_until,method,status) values ('${a}',100,'x',current_date,'cash','paid')`); await denied(who, `update payments set status='paid'`); await denied(who, 'delete from payments'); }
+  for (const who of [null, A, C1]) await denied(who, `select record_payment('${a}', 1, 'cash', 'x', current_date)`);
+  await assert.rejects(q(C, `select record_payment($1, 10, 'card', 'x', current_date)`, [a]), /UPI, bank transfer or cash/);
+});
+test('payments: webhook records are private to the server, and only the server can record a Razorpay payment', async () => {
+  for (const who of [null, A, C, C1]) { await denied(who, 'select * from webhook_events'); await denied(who, `select record_razorpay('e','payment_link.paid','l','p',100)`); }
+});
+test('payments: a paid webhook counts once, needs the right amount, and repeats change nothing', async () => {
+  const S = { role: 'service_role' }, pay = (ev, what, link, p, paise) => q(S, 'select record_razorpay($1,$2,$3,$4,$5) r', [ev, what, link, p, paise]).then(r => r[0].r);
+  await q(S, `insert into payments(member_id,amount_paise,purpose,covers_until,method,link_id,link_url) values ($1,300000,'Pro, 4 weeks',current_date+120,'razorpay','plink_A','https://rzp.io/i/a'),($1,100000,'Extra',current_date+5,'razorpay','plink_B','https://rzp.io/i/b')`, [a]);
+  assert.equal(await pay('evt_1', 'payment_link.paid', 'plink_A', 'pay_1', 1000), 'amount does not match');
+  assert.equal((await q(C, `select status from payments where link_id='plink_A'`))[0].status, 'pending');
+  assert.equal(await pay('evt_2', 'payment_link.paid', 'plink_A', 'pay_2', 300000), 'paid');
+  assert.equal(await pay('evt_2', 'payment_link.paid', 'plink_A', 'pay_2', 300000), 'repeat');
+  assert.equal(await pay('evt_3', 'payment_link.paid', 'plink_A', 'pay_2', 300000), 'already paid');
+  assert.equal(await pay('evt_4', 'payment_link.expired', 'plink_A', null, null), 'ignored');
+  assert.equal(await pay('evt_5', 'payment_link.expired', 'plink_B', null, null), 'closed'); assert.equal(await pay('evt_6', 'payment_link.paid', 'plink_NONE', 'pay_9', 100), 'unknown link');
+  const rows = await q(C, `select status, razorpay_payment_id from payments where link_id in ('plink_A','plink_B') order by link_id`);
+  assert.deepEqual(rows.map(r => [r.status, r.razorpay_payment_id]), [['paid', 'pay_2'], ['expired', null]]);
+});
+test('payments: the coach is reminded 14 days before a plan ends, and nobody is paused', async () => {
+  const r = await person(db, 'renew@x.test', 'Ren');
+  await q(C, `select record_payment($1, 1000, 'bank', 'Basic, 4 weeks', current_date + 10)`, [r]);
+  const row = (await q(C, 'select * from coach_today()')).find(x => x.kind === 'renew' && x.member_id === r); assert.equal(row.detail, '10');
+  assert.ok(!(await q(C, 'select * from coach_today()')).some(x => x.kind === 'renew' && x.member_id === a));
+  await q(C, `select record_payment($1, 1000, 'bank', 'Basic, next 4 weeks', current_date + 38)`, [r]);
+  assert.ok(!(await q(C, 'select * from coach_today()')).some(x => x.kind === 'renew' && x.member_id === r));
+  assert.equal((await q(C, 'select status from profiles where id=$1', [r]))[0].status, 'active');
+});
+test('payments: deleting a member keeps the money record, without the person', async () => {
+  const d = await person(db, 'del@x.test', 'Del'); await q(C, `select record_payment($1, 500, 'cash', 'Trial', current_date)`, [d]);
+  await db.query('delete from auth.users where id=$1', [d]);
+  assert.equal((await db.query(`select count(*)::int n from payments where purpose='Trial' and member_id is null`)).rows[0].n, 1);
 });

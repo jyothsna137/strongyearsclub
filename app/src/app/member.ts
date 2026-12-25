@@ -1,5 +1,5 @@
 import { Component, computed, signal } from '@angular/core'; import { DatePipe } from '@angular/common';
-import { Page } from './base'; import { today, type Day, type Item, type Message } from './api'; import { finished, plan, setsFor, type Kind, type State } from './planner';
+import { Page } from './base'; import { rupees, today, type Day, type Item, type Message, type Payment } from './api'; import { finished, plan, setsFor, type Kind, type State } from './planner';
 const HABITS = [['sleep', 'Slept 7 hours'], ['steps', '8,000 steps'], ['protein', 'Protein in each meal'], ['screens', 'Screens off by 11']];
 const NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const STATE: Record<State, string> = { free: 'Free', busy: 'Busy', travel: 'Travel' }, NEXT: Record<State, State> = { free: 'busy', busy: 'travel', travel: 'free' };
@@ -105,7 +105,9 @@ export class Progress extends Page {
 
 @Component({ selector: 'syc-account', imports: [DatePipe], template: `
 <main class="narrow"><h1>My account</h1>
-  <section class="pan"><h2>Plan: {{ api.me()!.plan }}</h2><p class="s">To change your plan, message your coach.</p></section>
+  <section class="pan"><h2>Plan: {{ api.me()!.plan }}</h2>@if (until(); as u) { <p>Paid until {{ u | date: 'd MMMM y' }}.</p> }<p class="s">To change your plan, message your coach.</p>
+    @for (y of pays(); track y.id) { <div class="li"><div><b>{{ money(y.amount_paise) }}, {{ y.purpose }}</b><br><span class="s">{{ y.status === 'paid' ? 'Paid ' + ((y.paid_at ?? y.created_at) | date: 'd MMM y') : y.status === 'pending' ? 'Waiting for payment' : 'Link no longer open' }}</span>
+      @if (y.status === 'pending' && y.link_url) { <br><a [href]="y.link_url" target="_blank" rel="noopener">Pay now</a> }</div></div> }</section>
   <section class="pan"><h2>AI and my data</h2><p>If you allow it, AI writes a first draft of your weekly note from your workout, energy and habit numbers. It never gets your name, email or pain reports. Your coach checks every note before you see it.</p>
     <button [attr.aria-pressed]="api.me()!.ai_consent" [disabled]="busy()" (click)="ai()">{{ api.me()!.ai_consent ? 'Allowed. Tap to turn off' : 'Off. Tap to allow' }}</button><p class="err" role="alert">{{ error() }}</p></section>
   <section class="pan"><h2>Copy of my data</h2><p>Download everything you've logged and received in the app as one file.</p>
@@ -113,13 +115,14 @@ export class Progress extends Page {
   <section class="pan"><h2>Delete my data</h2>
     @if (asked(); as day) { <p>You asked us to delete your data on {{ day | date: 'd MMMM' }}. Your coach will confirm it with you, then your login, plan, logs and messages are deleted for good.</p>
       <button [disabled]="busy()" (click)="keep()">Keep my account</button> }
-    @else { <p>This deletes your login, plan, logs and messages for good. Your coach confirms it with you first. Copies in our weekly backups are removed within 8 weeks.</p>
+    @else { <p>This deletes your login, plan, logs and messages for good. Your coach confirms it with you first. Copies in our weekly backups are removed within 8 weeks. Payment amounts and dates stay in our accounts, without your name.</p>
       <button [disabled]="busy() || !ready()" (click)="erase()">Ask to delete my data</button> }
     <span role="status">{{ note() }}</span></section>
 </main>` })
 export class Account extends Page {
-  readonly asked = signal<string | null>(null); readonly ready = signal(false);
-  constructor() { super(); void this.run(async () => { this.asked.set(await this.api.deletionAsked()); this.ready.set(true); }); }
+  readonly asked = signal<string | null>(null); readonly ready = signal(false); readonly pays = signal<Payment[]>([]); readonly money = rupees;
+  readonly until = computed(() => this.pays().filter(p => p.status === 'paid').map(p => p.covers_until).sort().at(-1) ?? null);
+  constructor() { super(); void this.run(async () => { const [d, p] = await Promise.all([this.api.deletionAsked(), this.api.payments(this.api.me()!.id)]); this.asked.set(d); this.pays.set(p); this.ready.set(true); }); }
   ai() { void this.run(() => this.api.setAi(!this.api.me()!.ai_consent)); }
   download() { void this.run(async () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(await this.api.myData(), null, 2)], { type: 'application/json' })), a = document.createElement('a');
