@@ -55,6 +55,7 @@ p{margin:0;max-width:60ch}a{color:inherit}
     <h1>Stay strong for the life you’re working for</h1>
     <p>Personal coaching for working professionals. Build strength, eat well and have energy left after work, on about three hours a week.</p>
     <a class="btn call" href="https://wa.me/917798048686?text=Hi%20Coach%2C%20I%27d%20like%20to%20book%20a%20free%20discovery%20call." target="_blank" rel="noopener">Book a Free Discovery Call</a>
+    <p class="np">Free · 30 minutes · No obligation</p>
     <p class="or">Not ready for a call? <a class="web" href="https://wa.me/917798048686?text=Hi%20Coach%2C%20I%27d%20like%20to%20join%20the%20free%20Strong%20Years%20Club%20webinar." target="_blank" rel="noopener">Join the free live webinar<span class="on">, Saturday 23 January</span></a></p>
   </div>
   <div class="pic">
@@ -70,6 +71,19 @@ p{margin:0;max-width:60ch}a{color:inherit}
 </div></header>
 
 <section class="top1" aria-label="A client's words"><div class="in" id="lead"></div></section>
+
+<section class="band inside" id="app"><div class="in">
+  <div><h2>Your week changed? Your workouts move with it</h2>
+    <p>Tap a day to mark it busy or travelling and see what happens to the three workouts.</p>
+    <p class="fine">This is a preview with a sample week. Members get the same planner in the app.</p></div>
+  <div><div class="wk" id="wk"></div><p id="wkt" class="wkt" role="status"></p></div>
+  <div class="shots">
+    <div><img src="photos/app-week.webp" width="480" height="1040" loading="lazy" alt="Member app on a phone: the week with Saturday marked busy and the workout moved to Friday"><p>Mark a busy day. Your workouts move.</p></div>
+    <div><img src="photos/app-workout.webp" width="480" height="1040" loading="lazy" alt="Member app on a phone: today's workout, with a button for each set"><p>Tap each set as you finish it.</p></div>
+    <div><img src="photos/app-progress.webp" width="480" height="1040" loading="lazy" alt="Member app on a phone: workout days over the last four weeks and notes from the coach"><p>See your weeks add up, with notes from your coach.</p></div>
+  </div>
+  <p class="fine shotnote">Real screens from the member app, shown with a sample member.</p>
+</div></section>
 
 <style>
 .think .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,6vw,90px)}.think p+p{margin:18px 0 32px}
@@ -143,12 +157,6 @@ figcaption b{display:block;line-height:1.3}.note{font-size:18px;margin-top:28px}
   <p class="note">Excerpts from client messages and reviews. Every person's results are different.</p>
 </div></section>
 
-<section class="band inside" id="app"><div class="in">
-  <div><h2>Your week changed? Your workouts move with it</h2>
-    <p>Tap a day to mark it busy or travelling and see what happens to the three workouts.</p>
-    <p class="fine">This is a preview with a sample week. The member app is being built, and until it opens your coach moves your workouts himself.</p></div>
-  <div><div class="wk" id="wk"></div><p id="wkt" class="wkt" role="status"></p></div>
-</div></section>
 
 <section class="band plans" id="plans"><div class="in">
   <h2>Three ways to train with us</h2>
@@ -233,6 +241,8 @@ dt{color:#E2BD76}dd{color:#F3F2EC;opacity:.85}figure{background:#121513}.face{ba
 .top1{background:#1E4D40;padding:clamp(36px,5vw,60px) max(5vw,20px)}.top1 figure,#planword figure{background:none;padding:0;flex-direction:row;align-items:center;gap:clamp(20px,4vw,48px)}.top1 blockquote{font-size:clamp(28px,3.4vw,42px);line-height:1.22;text-wrap:balance}.top1 figcaption{margin:0;flex:none;max-width:300px}
 .story{font-size:18px;display:grid;gap:8px}.story b{color:#E2BD76}video{width:100%;border-radius:10px;display:block}
 .how{background:#1D2A24}.steps{list-style:none;margin:44px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}.steps li{position:relative;padding:34px 32px 0 0}.steps li::before{content:"";position:absolute;top:8px;left:0;right:0;height:2px;background:#E2BD76}.steps li:last-child::before{right:40%}.steps li::after{content:"";position:absolute;top:0;left:0;width:18px;height:18px;border-radius:50%;background:#E2BD76}.steps p{margin-top:8px}
+.shots{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,3vw,40px);margin-top:12px}.shots div{text-align:center}.shots img{width:100%;max-width:260px;height:auto;border-radius:22px;border:1.5px solid #3f5247;display:block;margin:0 auto}.shots p{margin:14px auto 0;max-width:24ch;font-size:18px}.inside .shotnote{grid-column:1/-1;margin:0 auto;text-align:center}.say .np{font-size:17px;margin:12px 0 0;opacity:.8}
+@media(max-width:700px){.shots{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;padding-bottom:8px}.shots div{flex:0 0 72%;scroll-snap-align:center}}
 .inside .in{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(32px,5vw,72px);align-items:center}.inside p{margin-top:20px}.fine{font-size:18px;color:#c9d1cb}
 .wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:9px}.wk button{font:600 17px/1.2 "Source Sans 3",sans-serif;color:#F3F2EC;background:#1D2A24;border:1.5px solid #3f5247;border-radius:12px;padding:12px 4px;display:grid;grid-template-rows:auto 150px auto;gap:9px;cursor:pointer}.wk button:hover{border-color:#E2BD76}
 .wk i{position:relative;display:flex;align-items:flex-end;background:#121513;border-radius:8px;overflow:hidden;font-style:normal}.wk u{position:absolute;inset:0 0 auto;background:#56665d;transition:height .25s}.wk em{position:relative;width:100%;background:#E2BD76;color:#14261F;font:700 16px/1.15 "Source Sans 3",sans-serif;padding:14px 3px}.inside .wkt{min-height:3.3em;font-size:19px}
