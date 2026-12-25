@@ -8,3 +8,9 @@ select cron.schedule('weekly-drafts', '30 13 * * 0', $$
     url := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url') || '/functions/v1/weekly-drafts',
     headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'secret_key')),
     body := '{}'::jsonb, timeout_milliseconds := 150000) $$);
+-- Food tips, every evening at 9:00 pm India time (15:30 UTC). Already ran the lines above before? Run only this part.
+select cron.schedule('meal-drafts', '30 15 * * *', $$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url') || '/functions/v1/meal-drafts',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'secret_key')),
+    body := '{}'::jsonb, timeout_milliseconds := 150000) $$);

@@ -47,6 +47,11 @@ async function auth(req, url, body) {
 }
 async function fn(req, url, body) {
   await as(db, claims(req), t => t.query('select * from coach_today()'));   // same gate as the real functions
+  if (url.pathname.endsWith('meal-drafts')) {   // a fixed sample tip instead of AI, through the same safe list of meals
+    const rows = (await as(db, { role: 'service_role' }, t => t.query('select * from meals_for_ai(current_date - 2)'))).rows;
+    for (const m of rows) await db.query(`insert into ai_drafts(member_id,kind,meal_id,week_start,body,model) values ($1,'meal',$2,$3,$4,'demo')`, [m.member_id, m.meal_id, weekStart(), 'Nice and simple. Adding a bowl of curd or some sprouts would give you more protein.']);
+    return { made: rows.length, skipped: 0, failed: 0 };
+  }
   if (url.pathname.endsWith('create-payment-link')) {   // pretend Razorpay: a link that opens the demo pay page below
     if (!(+body.rupees >= 1) || !body.purpose?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(body.until ?? '')) throw Object.assign(new Error('Check the amount, what it is for and the date it covers until.'), { status: 400 });
     const n = (await db.query(`insert into payments(member_id,amount_paise,purpose,covers_until,method) values ($1,$2,$3,$4,'razorpay') returning id`, [body.member, Math.round(body.rupees * 100), body.purpose.trim(), body.until])).rows[0].id;

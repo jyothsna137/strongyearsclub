@@ -13,8 +13,9 @@ export type Payment = { id: number; amount_paise: number; purpose: string; cover
 export const rupees = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 export type Video = { id: number; title: string; path: string; min_plan: Plan };
 export type Day = { energy: number | null; habits: string[] };
-export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete' | 'renew'; member_id: string; name: string; detail: string; ref: number | null };
-export type Draft = { id: number; member_id: string; body: string; week_start: string; kind: 'weekly' | 'quiet' };
+export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete' | 'renew' | 'food'; member_id: string; name: string; detail: string; ref: number | null };
+export type Draft = { id: number; member_id: string; body: string; week_start: string; kind: 'weekly' | 'quiet' | 'meal'; meal_id: number | null };
+export type Meal = { id: number; member_id: string; day: string; slot: 'breakfast' | 'lunch' | 'dinner' | 'snack'; body: string; coach_note: string | null };
 export type Message = { id: number; body: string; created_at: string };
 export type Second = { step: 'enrol' | 'code'; factor: string; qr?: string; secret?: string };
 
@@ -84,12 +85,15 @@ export class Api {
   async book(session: number) { const { error } = await this.db.rpc('book_session', { session }); if (error) throw new Error(/filled up|no longer on|already started|plan does not include/.test(error.message) ? error.message : 'The booking did not go through. Check your connection and try again.'); }
   async unbook(session: number) { const { error } = await this.db.rpc('cancel_booking', { session }); if (error) throw new Error(/already started/.test(error.message) ? error.message : 'The cancellation did not go through. Check your connection and try again.'); }
   payments = async (member: string) => this.take(await this.db.from('payments').select('id,amount_paise,purpose,covers_until,method,status,link_url,paid_at,created_at').eq('member_id', member).order('created_at', { ascending: false })) as Payment[];
+  meals = async (member: string, since: string) => this.take(await this.db.from('meals').select('id,member_id,day,slot,body,coach_note').eq('member_id', member).gte('day', since).order('day', { ascending: false }).order('id', { ascending: false })) as Meal[];
+  addMeal = async (day: string, slot: string, body: string) => this.take(await this.db.from('meals').insert({ member_id: this.me()!.id, day, slot, body }));
+  removeMeal = async (id: number) => this.take(await this.db.from('meals').delete().eq('id', id));
   async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
 
   // ---- coach ----
   alerts = async () => this.take(await this.db.rpc('coach_today')) as Alert[];
   members = async () => this.take(await this.db.from('profiles').select('*').eq('role', 'member').order('name')) as Profile[];
-  drafts = async () => this.take(await this.db.from('ai_drafts').select('id,member_id,body,week_start,kind').eq('status', 'pending').order('created_at')) as Draft[];
+  drafts = async () => this.take(await this.db.from('ai_drafts').select('id,member_id,body,week_start,kind,meal_id').eq('status', 'pending').order('created_at')) as Draft[];
   review = async (draft: number, approve: boolean, final_body: string) => this.take(await this.db.rpc('review_draft', { draft, approve, final_body }));
   async draftQuiet(member: string) { const { error } = await this.db.rpc('draft_quiet', { member }); if (error) throw new Error(/already written|warning sign|not active/.test(error.message) ? error.message : 'The check-in was not written. Check your connection and try again.'); }
   closePain = async (report: number) => this.take(await this.db.rpc('close_pain', { report }));
@@ -114,6 +118,10 @@ export class Api {
   cancelSlot = async (session: number) => this.take(await this.db.rpc('cancel_session', { session }));
   async recordPayment(x: { member: string; rupees: number; paid_by: string; about: string; until: string }) { const { error } = await this.db.rpc('record_payment', x); if (error) throw new Error(/UPI, bank|Choose a member/.test(error.message) ? error.message : 'The payment was not saved. Check the amount and date, then try again.'); }
   paymentLink = (x: { member: string; rupees: number; purpose: string; until: string }) => this.call('create-payment-link', x) as Promise<{ url: string }>;
+  recentMeals = async (since: string) => this.take(await this.db.from('meals').select('id,member_id,day,slot,body,coach_note').gte('day', since)) as Meal[];
+  mealNote = async (meal: number, note: string) => this.take(await this.db.rpc('set_meal_note', { meal, note }));
+  closeFood = async (flag: number) => this.take(await this.db.rpc('close_food_flag', { flag }));
+  makeMealDrafts = () => this.call('meal-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
   deleteMember = (member: string) => this.call('delete-member', { member });
   makeDrafts = () => this.call('weekly-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
 

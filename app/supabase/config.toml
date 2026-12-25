@@ -15,3 +15,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.razorpay-webhook]
 verify_jwt = false
+[functions.meal-drafts]
+verify_jwt = false

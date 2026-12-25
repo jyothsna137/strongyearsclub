@@ -24,7 +24,7 @@ To preview the website too, run `npm run site` in a second terminal and open htt
    At first login he scans a QR code with an authenticator app. Without that step, the database gives him no coach access. **Save the setup key somewhere safe** in case the phone is lost.
 6. **Server functions.** Set secrets, then deploy:
    `npx supabase secrets set ANTHROPIC_API_KEY=... APP_ORIGIN=https://strongyearsclub.com`
-   `npx supabase functions deploy weekly-drafts invite-member delete-member create-payment-link razorpay-webhook`
+   `npx supabase functions deploy weekly-drafts meal-drafts invite-member delete-member create-payment-link razorpay-webhook`
    Set a monthly spending limit in the AI account first. `AI_MODEL` is optional.
 7. **Public settings.** Put the project address and the **publishable** key in `public/config.js`. Never a secret key.
 8. **Publish.** In GitHub, Settings > Pages > Source, choose **GitHub Actions**. Check that the custom domain still says strongyearsclub.com. Each push to `main` then tests and publishes the website, and the app too once step 7 is done. No DNS change is needed.
@@ -85,3 +85,9 @@ Keep originals and client photos in your home folder, never in this repo.
 The app stores no card or bank details. Each payment says the date it covers until. Your Today list shows plans that end within 14 days; the app never pauses anyone by itself.
 
 **Going live:** first publish the privacy, terms and refund pages (Phase 7 in BUILD_PROMPT.md). Then make live keys, set them the same way, add the webhook again in Live mode with a new secret, and set `npx supabase secrets set RAZORPAY_ALLOW_LIVE=yes`. Without that last setting the app refuses live keys.
+
+## Food journal
+
+Premium and Pro members log meals in a few words under **Food**: text only, no photos and no numbers.
+- **Food tips:** for members who allow AI, a tip is drafted every evening (the `meal-drafts` part of `supabase/schedule.sql`) or when you press **Write food tips now** in Notes. Nothing shows until you approve it; then it appears under that meal. You can also write your own note under any meal from the member's page.
+- **Check in personally:** a plain check, not AI, looks for warning words (laxatives, purging, diet pills, "hate my body" and similar) and for skipped meals on 3 days in a week. Fasting on its own is not counted. A match puts "Please check in personally" on your Today list and stops AI tips for that member until you press **I've checked in**. The member sees a normal screen. The words are in `private.food_signal` in `supabase/migrations/20270108000000_food_journal.sql`: read them, and tell your developer what to add or remove (a new migration changes them).

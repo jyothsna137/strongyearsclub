@@ -10,6 +10,7 @@ export const routes: Routes = [
   { path: 'login', loadComponent: () => import('./login').then(m => m.Login) },
   { path: 'today', canActivate: member, loadComponent: () => import('./member').then(m => m.Today) },
   { path: 'progress', canActivate: member, loadComponent: () => import('./member').then(m => m.Progress) },
+  { path: 'food', canActivate: member, loadComponent: () => import('./food').then(m => m.Food) },
   { path: 'sessions', canActivate: member, loadComponent: () => import('./sessions').then(m => m.Sessions) },
   { path: 'account', canActivate: member, loadComponent: () => import('./member').then(m => m.Account) },
   { path: 'coach', pathMatch: 'full', canActivate: coach, loadComponent: () => import('./coach').then(m => m.CoachToday) },

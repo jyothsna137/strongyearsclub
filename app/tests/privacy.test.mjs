@@ -12,7 +12,7 @@ await q(C, `insert into coach_notes(member_id,body) values ($1,'private')`, [a])
 await q({ role: 'service_role' }, `insert into ai_drafts(member_id,kind,week_start,body) values ($1,'weekly',current_date,'Draft text')`, [a]);
 await q(A, `insert into week_days values ($1,current_date,'travel')`, [a]);
 await q(A, 'select ask_deletion()');
-const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests', 'bookings', 'payments'];
+const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests', 'bookings', 'payments', 'meals', 'food_flags'];
 
 test('a visitor who is not signed in reads nothing', async () => { for (const t of tables) await denied(null, `select * from ${t}`) });
 test('a member cannot read another member', async () => { for (const t of tables) { const rows = await q(B, `select * from ${t}`); assert.ok(rows.every(r => (r.member_id ?? r.id) === b), t) } });
@@ -238,4 +238,49 @@ test('payments: deleting a member keeps the money record, without the person', a
   const d = await person(db, 'del@x.test', 'Del'); await q(C, `select record_payment($1, 500, 'cash', 'Trial', current_date)`, [d]);
   await db.query('delete from auth.users where id=$1', [d]);
   assert.equal((await db.query(`select count(*)::int n from payments where purpose='Trial' and member_id is null`)).rows[0].n, 1);
+});
+test('food journal: only the member logs their own meals, Premium and up, and only the coach writes notes', async () => {
+  await q(A, `insert into meals(member_id,slot,body) values ($1,'lunch','Dal, rice and salad')`, [a]);
+  await denied(null, 'select * from meals'); assert.equal((await q(C1, 'select * from meals')).length, 0); assert.equal((await q(B, 'select * from meals')).length, 0);
+  const basic = (await q(C, `select id from profiles where name='Bas'`))[0].id;
+  await denied({ sub: basic, aal: 'aal1' }, `insert into meals(member_id,slot,body) values ($1,'lunch','Idli')`, [basic]);
+  await denied(B, `insert into meals(member_id,slot,body) values ($1,'lunch','Idli')`, [b]); await denied(B, `insert into meals(member_id,slot,body) values ($1,'lunch','Idli')`, [a]);
+  await denied(A, `insert into meals(member_id,slot,body,coach_note) values ($1,'dinner','Roti','Looks great')`, [a]);
+  await denied(A, `insert into meals(member_id,day,slot,body) values ($1,current_date+1,'dinner','Roti')`, [a]); await denied(A, `insert into meals(member_id,day,slot,body) values ($1,current_date-8,'dinner','Roti')`, [a]);
+  await denied(A, `update meals set coach_note='x'`); await denied(C, `update meals set coach_note='x'`); await denied(C, `insert into meals(member_id,slot,body) values ($1,'lunch','x')`, [a]);
+  await q(B, 'delete from meals'); assert.equal((await q(C, 'select * from meals where member_id=$1', [a])).length, 1);
+  for (const who of [null, A, C1]) await denied(who, `select set_meal_note(1,'x')`);
+  const m = (await q(A, 'select id from meals'))[0].id; await q(C, `select set_meal_note($1,'Nice balance. Add curd if you can.')`, [m]);
+  assert.equal((await q(A, 'select coach_note from meals'))[0].coach_note, 'Nice balance. Add curd if you can.');
+  assert.equal((await q(A, 'select my_data() d'))[0].d.meals.length, 1);
+});
+test('food journal: warning words ask the coach to check in, and the member never sees a flag', async () => {
+  const f = await person(db, 'food@x.test', 'Fen'), F = { sub: f, aal: 'aal1' };
+  await q(F, `insert into meals(member_id,slot,body) values ($1,'breakfast','Just took a laxative')`, [f]);
+  const row = (await q(C, 'select * from coach_today()')).find(x => x.kind === 'food' && x.member_id === f); assert.equal(row.detail, 'risk'); assert.equal(row.urgency, 1);
+  assert.equal((await q(F, 'select * from food_flags')).length, 0); await denied(null, 'select * from food_flags'); assert.equal((await q(C1, 'select * from food_flags')).length, 0);
+  for (const who of [null, F, C1]) await denied(who, `select close_food_flag(${row.ref})`);
+  await q(C, `select close_food_flag(${row.ref})`); assert.ok(!(await q(C, 'select * from coach_today()')).some(x => x.kind === 'food' && x.member_id === f));
+});
+test('food journal: skipped meals on 3 days in a week count, 2 days or fasting alone do not', async () => {
+  const k = await person(db, 'skip@x.test', 'Ski'), K = { sub: k, aal: 'aal1' }, flagged = async () => (await q(C, 'select * from coach_today()')).some(x => x.kind === 'food' && x.member_id === k);
+  await q(K, `insert into meals(member_id,day,slot,body) values ($1,current_date-3,'lunch','Fasting today for Ekadashi'),($1,current_date-2,'lunch','Skipped lunch, too busy'),($1,current_date-1,'dinner','Only black coffee')`, [k]);
+  assert.equal(await flagged(), false);
+  await q(K, `insert into meals(member_id,slot,body) values ($1,'breakfast','Didn''t eat, meetings all morning')`, [k]);
+  assert.equal(await flagged(), true); assert.equal((await q(C, `select reason from food_flags where member_id=$1`, [k]))[0].reason, 'skipping');
+});
+test('food journal: AI sees only safe meals of members who allow it, and a tip shows only after the coach approves', async () => {
+  const ok = await person(db, 'aiok@x.test', 'Aio', 'member', { ai: true }), no = await person(db, 'aino@x.test', 'Ain'), bad = await person(db, 'aibad@x.test', 'Aib', 'member', { ai: true });
+  await q({ sub: ok, aal: 'aal1' }, `insert into meals(member_id,slot,body) values ($1,'dinner','Roti and sabzi')`, [ok]);
+  await q({ sub: no, aal: 'aal1' }, `insert into meals(member_id,slot,body) values ($1,'dinner','Roti and dal')`, [no]);
+  await q({ sub: bad, aal: 'aal1' }, `insert into meals(member_id,slot,body) values ($1,'dinner','Rice'),($1,'snack','I hate my body')`, [bad]);
+  for (const who of [null, A, C, C1]) await denied(who, 'select * from meals_for_ai(current_date - 2)');
+  const S = { role: 'service_role' }, seen = await q(S, 'select * from meals_for_ai(current_date - 2)');
+  assert.deepEqual(seen.map(r => r.member_id), [ok]); assert.deepEqual(Object.keys(seen[0]).sort(), ['body', 'meal_id', 'member_id', 'slot']);
+  await q(S, `insert into ai_drafts(member_id,kind,meal_id,week_start,body,model) values ($1,'meal',$2,current_date,'Add some dal or paneer for protein.','m')`, [ok, seen[0].meal_id]);
+  assert.equal((await q(S, 'select * from meals_for_ai(current_date - 2)')).length, 0);
+  const O = { sub: ok, aal: 'aal1' }; assert.equal((await q(O, 'select coach_note from meals'))[0].coach_note, null);
+  const d = (await q(C, `select id from ai_drafts where kind='meal'`))[0].id; await q(C, `select review_draft(${d}, true, 'Add some dal or paneer.')`);
+  assert.equal((await q(O, 'select coach_note from meals'))[0].coach_note, 'Add some dal or paneer.'); assert.equal((await q(O, 'select * from messages')).length, 0);
+  await assert.rejects(q(S, `insert into ai_drafts(member_id,kind,week_start,body) values ($1,'meal',current_date,'x')`, [ok]), /check constraint/);
 });
