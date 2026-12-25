@@ -7,7 +7,7 @@ export type Profile = { id: string; name: string; role: 'member' | 'coach'; plan
 export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number; workout: number };
 export type Day = { energy: number | null; habits: string[] };
 export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft'; member_id: string; name: string; detail: string; ref: number | null };
-export type Draft = { id: number; member_id: string; body: string; week_start: string };
+export type Draft = { id: number; member_id: string; body: string; week_start: string; kind: 'weekly' | 'quiet' };
 export type Message = { id: number; body: string; created_at: string };
 export type Second = { step: 'enrol' | 'code'; factor: string; qr?: string; secret?: string };
 
@@ -71,8 +71,9 @@ export class Api {
   // ---- coach ----
   alerts = async () => this.take(await this.db.rpc('coach_today')) as Alert[];
   members = async () => this.take(await this.db.from('profiles').select('*').eq('role', 'member').order('name')) as Profile[];
-  drafts = async () => this.take(await this.db.from('ai_drafts').select('id,member_id,body,week_start').eq('status', 'pending').order('created_at')) as Draft[];
+  drafts = async () => this.take(await this.db.from('ai_drafts').select('id,member_id,body,week_start,kind').eq('status', 'pending').order('created_at')) as Draft[];
   review = async (draft: number, approve: boolean, final_body: string) => this.take(await this.db.rpc('review_draft', { draft, approve, final_body }));
+  async draftQuiet(member: string) { const { error } = await this.db.rpc('draft_quiet', { member }); if (error) throw new Error(/already written|warning sign|not active/.test(error.message) ? error.message : 'The check-in was not written. Check your connection and try again.'); }
   closePain = async (report: number) => this.take(await this.db.rpc('close_pain', { report }));
   updateMember = async (id: string, change: Partial<Pick<Profile, 'plan' | 'status'>>) => this.take(await this.db.from('profiles').update(change).eq('id', id));
   addItem = async (x: Omit<Item, 'id'>) => this.take(await this.db.from('plan_items').insert(x));

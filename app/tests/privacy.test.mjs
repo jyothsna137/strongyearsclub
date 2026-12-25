@@ -66,3 +66,33 @@ test('a paused member can still read but not log', async () => {
   await q(C, `update profiles set status='paused' where id=$1`, [b]); await denied(B, `insert into day_logs values ($1,current_date,3,'{}')`, [b]); assert.equal((await q(B, 'select * from profiles')).length, 1);
   await denied(B, `insert into week_days values ($1,current_date,'busy')`, [b]);
 });
+test('only a full coach can ask for a check-in', async () => {
+  for (const who of [null, A, C1]) await denied(who, 'select draft_quiet($1)', [quiet]);
+});
+test('a check-in uses the fixed wording, waits for the coach, and is written once a week', async () => {
+  const id = (await q(C, 'select draft_quiet($1) id', [quiet]))[0].id;
+  const d = (await q(C, 'select * from ai_drafts where id=$1', [id]))[0];
+  assert.equal(d.kind, 'quiet'); assert.equal(d.model, 'template'); assert.equal(d.status, 'pending'); assert.match(d.body, /^Hi Q, just checking in\./);
+  const Q = { sub: quiet, aal: 'aal1' }; assert.equal((await q(Q, 'select * from messages')).length, 0); assert.equal((await q(Q, 'select * from ai_drafts')).length, 0);
+  await assert.rejects(q(C, 'select draft_quiet($1)', [quiet]), /already written this week/);
+  assert.deepEqual((await q(C, 'select * from coach_today()')).filter(x => x.member_id === quiet).map(x => x.kind), ['quiet', 'draft']);
+});
+test('a long quiet spell gets the gentle restart wording, and no wording counts days or blames', async () => {
+  const long = await person(db, 'l@x.test', 'Lee Ann', 'member', { days: 12 });
+  const id = (await q(C, 'select draft_quiet($1) id', [long]))[0].id;
+  assert.match((await q(C, 'select body from ai_drafts where id=$1', [id]))[0].body, /^Hi Lee, your plan is still here/);
+  for (const n of [4, 9, 10, 30]) { const t = (await q(C, `select private.quiet_text('Asha',$1) t`, [n]))[0].t; assert.ok(!t.includes(String(n)) || n === 10 && /10-minute/.test(t)); assert.doesNotMatch(t, /miss|behind|should|fail|lazy|!/i); }
+});
+test('no check-in for a warning sign or someone who is not active', async () => {
+  const w = await person(db, 'w@x.test', 'W', 'member', { days: 6 });
+  await q({ sub: w, aal: 'aal1' }, `insert into pain_reports(member_id,area) values ($1,'warning')`, [w]);
+  await assert.rejects(q(C, 'select draft_quiet($1)', [w]), /warning sign\. Call them/);
+  await assert.rejects(q(C, 'select draft_quiet($1)', [b]), /not active/);
+  await assert.rejects(q(C, 'select draft_quiet($1)', [c]), /not active/);
+});
+test('turning AI off keeps template check-ins, because they are not AI', async () => {
+  const t = await person(db, 't@x.test', 'T', 'member', { days: 5, ai: true });
+  const id = (await q(C, 'select draft_quiet($1) id', [t]))[0].id;
+  await q({ sub: t, aal: 'aal1' }, 'select set_ai_consent(false)');
+  assert.equal((await q(C, 'select status from ai_drafts where id=$1', [id]))[0].status, 'pending');
+});

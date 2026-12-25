@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core'; import { FormsModule } from '@angular/forms'; import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Component, computed, inject, signal } from '@angular/core'; import { FormsModule } from '@angular/forms'; import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Page } from './base'; import type { Alert, Draft, Item, Message, Plan, Profile } from './api';
 
 @Component({ selector: 'syc-coach', imports: [RouterLink], template: `
@@ -7,24 +7,27 @@ import { Page } from './base'; import type { Alert, Draft, Item, Message, Plan, 
     <div class="li"><div><b>{{ text(a) }}</b><br><span class="s">{{ hint(a) }}</span></div>
       @if (a.urgency === 0) { <span class="tag w">Urgent</span> }
       @if (a.kind === 'pain') { <button [disabled]="busy()" (click)="close(a)">I've checked this</button> }
+      @if (a.kind === 'quiet') { <button [disabled]="busy()" (click)="checkIn(a)">Write a check-in</button> }
       <a class="b" [routerLink]="a.kind === 'draft' ? '/coach/drafts' : ['/coach/members', a.member_id]">Open</a></div>
   } @empty { <p>{{ loaded() ? 'Everyone is on track.' : 'Loading…' }}</p> }</section></main>` })
 export class CoachToday extends Page {
   readonly alerts = signal<Alert[]>([]); readonly loaded = signal(false);
   readonly title = computed(() => { const n = this.alerts().length; return !this.loaded() ? 'Today' : n === 0 ? 'Nothing needs you right now' : n === 1 ? '1 thing needs you today' : `${n} things need you today`; });
   constructor() { super(); this.load(); }
-  text = (a: Alert) => a.kind === 'pain' ? (a.detail === 'warning' ? `${a.name} reported a warning sign` : `${a.name} reported pain: ${a.detail}`) : a.kind === 'quiet' ? `${a.name} has been quiet for ${a.detail} days` : `A weekly note for ${a.name} is ready to check`;
-  hint = (a: Alert) => a.kind === 'pain' ? (a.detail === 'warning' ? 'Call now. The app told them to stop and get medical help.' : 'Check before the next workout.') : a.kind === 'quiet' ? 'Send a short, personal message.' : 'AI draft. Nothing is sent until you approve it.';
+  text = (a: Alert) => a.kind === 'pain' ? (a.detail === 'warning' ? `${a.name} reported a warning sign` : `${a.name} reported pain: ${a.detail}`) : a.kind === 'quiet' ? `${a.name} has been quiet for ${a.detail} days` : a.detail === 'quiet' ? `A check-in for ${a.name} is ready to check` : `A weekly note for ${a.name} is ready to check`;
+  hint = (a: Alert) => a.kind === 'pain' ? (a.detail === 'warning' ? 'Call now. The app told them to stop and get medical help.' : 'Check before the next workout.') : a.kind === 'quiet' ? 'Send a short, personal message.' : a.detail === 'quiet' ? 'Written from a template. Nothing is sent until you approve it.' : 'AI draft. Nothing is sent until you approve it.';
   load() { void this.run(async () => { this.alerts.set(await this.api.alerts()); this.loaded.set(true); }); }
+  private readonly router = inject(Router);
+  checkIn(a: Alert) { void this.run(async () => { await this.api.draftQuiet(a.member_id); await this.router.navigate(['/coach/drafts']); }); }
   close(a: Alert) { void this.run(async () => { await this.api.closePain(a.ref!); this.alerts.set(await this.api.alerts()); }); }
 }
 
 @Component({ selector: 'syc-drafts', imports: [FormsModule], template: `
-<main><div><h1>Notes to check</h1><p>AI writes, you decide. Edit anything before you send it.</p></div>
+<main><div><h1>Notes to check</h1><p>The app writes, you decide. Edit anything before you send it.</p></div>
   <div class="row"><button [disabled]="busy()" (click)="make()">Write this week's drafts now</button><span role="status">{{ note() }}</span></div><p class="err" role="alert">{{ error() }}</p>
-  @for (d of drafts(); track d.id) { <section class="pan"><h2>{{ names()[d.member_id] }}</h2><label>Weekly note<textarea [name]="'d' + d.id" [(ngModel)]="d.body" maxlength="2000"></textarea></label>
+  @for (d of drafts(); track d.id) { <section class="pan"><h2>{{ names()[d.member_id] }}</h2><label>{{ d.kind === 'quiet' ? 'Check-in, from a template' : 'Weekly note, written by AI' }}<textarea [name]="'d' + d.id" [(ngModel)]="d.body" maxlength="2000"></textarea></label>
     <div class="row"><button class="p" [disabled]="busy() || !d.body.trim()" (click)="review(d, true)">Approve and send</button><button [disabled]="busy()" (click)="review(d, false)">Reject</button></div></section> }
-  @empty { <p>No drafts are waiting. They're written every Sunday evening for members who allow AI.</p> }</main>` })
+  @empty { <p>No drafts are waiting. Weekly notes are written every Sunday evening for members who allow AI. Check-ins are written when you ask for one from Today.</p> }</main>` })
 export class Drafts extends Page {
   readonly drafts = signal<Draft[]>([]); readonly names = signal<Record<string, string>>({});
   constructor() { super(); void this.run(() => this.load()); }
