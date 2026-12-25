@@ -13,6 +13,7 @@ export const routes: Routes = [
   { path: 'account', canActivate: member, loadComponent: () => import('./member').then(m => m.Account) },
   { path: 'coach', pathMatch: 'full', canActivate: coach, loadComponent: () => import('./coach').then(m => m.CoachToday) },
   { path: 'coach/drafts', canActivate: coach, loadComponent: () => import('./coach').then(m => m.Drafts) },
+  { path: 'coach/videos', canActivate: coach, loadComponent: () => import('./coach').then(m => m.Videos) },
   { path: 'coach/members', canActivate: coach, loadComponent: () => import('./coach').then(m => m.Members) },
   { path: 'coach/members/:id', canActivate: coach, loadComponent: () => import('./coach').then(m => m.Member) },
   { path: '**', redirectTo: 'login' },

@@ -58,7 +58,9 @@ Every photo and video gets the SYC icon in the bottom-right corner, in natural c
    - **Client story card:** `node app/media/media.mjs story ~/Desktop/face.jpg "Their exact words" "First name" "Job" "Plan"`. Only with the client's written agreement to use their words, photo and the SYC logo. Never edit their words.
 3. **Filming:** the same plain dark wall each time, the SYC T-shirt, landscape, whole body in frame, phone at hip height, light from the front.
 
-Keep originals and client photos in your home folder, never in this repo. Upload exercise videos to YouTube as **Unlisted**.
+Keep originals and client photos in your home folder, never in this repo.
+
+**Exercise videos in the app.** Make the video with the `video` command above, then in the app as coach open **Videos**, give it a title, choose who can watch (every member, Premium and Pro, or Pro only) and upload the MP4 (up to 200 MB). Then in **Members**, pick the video when you add an exercise. Members see a **Watch how** button on that exercise; the link works for one hour, and only for members whose plan includes the video. The Supabase Free plan has limited file storage (about 1 GB when this was written), so keep videos short and check usage under Storage in Supabase.
 
 ## What is where
 | Folder | What |

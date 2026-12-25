@@ -1,5 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core'; import { FormsModule } from '@angular/forms'; import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Page } from './base'; import type { Alert, Draft, Item, Message, Plan, Profile } from './api';
+import { Page } from './base'; import type { Alert, Draft, Item, Message, Plan, Profile, Video } from './api';
 
 @Component({ selector: 'syc-coach', imports: [RouterLink], template: `
 <main><div><h1>{{ title() }}</h1><p class="s">Most urgent first</p></div><p class="err" role="alert">{{ error() }}</p>
@@ -55,20 +55,39 @@ export class Members extends Page {
 
 @Component({ selector: 'syc-member', imports: [FormsModule, RouterLink], template: `
 <main><a routerLink="/coach/members">Back to members</a>@if (m(); as p) { <h1>{{ p.name }}</h1><p class="err" role="alert">{{ error() }}</p><span role="status">{{ note() }}</span>
-  <div class="g2"><section class="pan"><h2>Exercises</h2>@for (i of items(); track i.id) { <div class="li"><div><b>{{ i.name }}</b><br><span class="s">Workout {{ i.workout }}: {{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span></div><button [disabled]="busy()" (click)="remove(i)">Remove</button></div> } @empty { <p>No exercises yet.</p> }
+  <div class="g2"><section class="pan"><h2>Exercises</h2>@for (i of items(); track i.id) { <div class="li"><div><b>{{ i.name }}</b><br><span class="s">Workout {{ i.workout }}: {{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}@if (i.video_id) {, with video}</span></div><button [disabled]="busy()" (click)="remove(i)">Remove</button></div> } @empty { <p>No exercises yet.</p> }
     <p class="s">The member gets three workouts a week. Put each exercise in workout 1, 2 or 3, or leave them all in 1 to repeat the same workout.</p>
-    <form (ngSubmit)="add()"><label>Exercise<input name="x" [(ngModel)]="x.name" maxlength="80" required></label><div class="row"><label>Sets<input name="s" type="number" min="1" max="10" [(ngModel)]="x.sets"></label><label>Reps or time<input name="r" [(ngModel)]="x.reps" maxlength="20"></label><label>Weight in kg<input name="k" type="number" min="0" step="0.5" [(ngModel)]="x.kg"></label><label>Workout<select name="w" [(ngModel)]="x.workout"><option [ngValue]="1">1</option><option [ngValue]="2">2</option><option [ngValue]="3">3</option></select></label></div><button class="p" [disabled]="busy() || !x.name.trim() || !x.reps.trim()">Add exercise</button></form></section>
+    <form (ngSubmit)="add()"><label>Exercise<input name="x" [(ngModel)]="x.name" maxlength="80" required></label><div class="row"><label>Sets<input name="s" type="number" min="1" max="10" [(ngModel)]="x.sets"></label><label>Reps or time<input name="r" [(ngModel)]="x.reps" maxlength="20"></label><label>Weight in kg<input name="k" type="number" min="0" step="0.5" [(ngModel)]="x.kg"></label><label>Workout<select name="w" [(ngModel)]="x.workout"><option [ngValue]="1">1</option><option [ngValue]="2">2</option><option [ngValue]="3">3</option></select></label></div>
+    <label>Video (optional)<select name="v" [(ngModel)]="x.video_id"><option [ngValue]="null">No video</option>@for (v of videos(); track v.id) { <option [ngValue]="v.id">{{ v.title }} ({{ v.min_plan }} and up)</option> }</select></label><button class="p" [disabled]="busy() || !x.name.trim() || !x.reps.trim()">Add exercise</button></form></section>
   <div class="col"><section class="pan"><h2>Membership</h2><label>Plan<select name="p" [ngModel]="p.plan" (ngModelChange)="change({ plan: $event })"><option>basic</option><option>premium</option><option>pro</option></select></label><label>Status<select name="st" [ngModel]="p.status" (ngModelChange)="change({ status: $event })"><option>active</option><option>paused</option><option>left</option></select></label></section>
     <section class="pan"><h2>Send a message</h2><label>Message<textarea name="ms" [(ngModel)]="text" maxlength="2000"></textarea></label><button class="p" [disabled]="busy() || !text.trim()" (click)="send()">Send</button>@if (last(); as l) { <p class="s pre">Last sent: {{ l.body }}</p> }</section>
     <section class="pan"><h2>Private note</h2><label>Only coaches see this<textarea name="no" [(ngModel)]="memo" maxlength="4000"></textarea></label><button [disabled]="busy()" (click)="save()">Save note</button></section></div></div> } @else { <p>{{ error() || 'Loading…' }}</p> }</main>` })
 export class Member extends Page {
   private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id')!;
-  readonly m = signal<Profile | null>(null); readonly items = signal<Item[]>([]); readonly last = signal<Message | null>(null); memo = ''; text = ''; x = { name: '', sets: 3, reps: '10', kg: null as number | null, workout: 1 };
-  constructor() { super(); void this.run(async () => { const [all, i, n, s] = await Promise.all([this.api.members(), this.api.items(this.id), this.api.note(this.id), this.api.messages(this.id)]); this.items.set(i); this.memo = n; this.last.set(s[0] ?? null); const p = all.find(a => a.id === this.id); if (!p) throw new Error('Member not found.'); this.m.set(p); }); }
+  readonly m = signal<Profile | null>(null); readonly items = signal<Item[]>([]); readonly last = signal<Message | null>(null); readonly videos = signal<Video[]>([]); memo = ''; text = ''; x = { name: '', sets: 3, reps: '10', kg: null as number | null, workout: 1, video_id: null as number | null };
+  constructor() { super(); void this.run(async () => { const [all, i, n, s, v] = await Promise.all([this.api.members(), this.api.items(this.id), this.api.note(this.id), this.api.messages(this.id), this.api.videos()]); this.items.set(i); this.videos.set(v); this.memo = n; this.last.set(s[0] ?? null); const p = all.find(a => a.id === this.id); if (!p) throw new Error('Member not found.'); this.m.set(p); }); }
   private async reload() { this.items.set(await this.api.items(this.id)); }
-  add() { void this.run(async () => { await this.api.addItem({ member_id: this.id, name: this.x.name.trim(), sets: this.x.sets, reps: this.x.reps.trim(), kg: this.x.kg || null, position: this.items().length, workout: this.x.workout }); this.x = { name: '', sets: 3, reps: '10', kg: null, workout: this.x.workout }; await this.reload(); }); }
+  add() { void this.run(async () => { await this.api.addItem({ member_id: this.id, name: this.x.name.trim(), sets: this.x.sets, reps: this.x.reps.trim(), kg: this.x.kg || null, position: this.items().length, workout: this.x.workout, video_id: this.x.video_id }); this.x = { name: '', sets: 3, reps: '10', kg: null, workout: this.x.workout, video_id: null }; await this.reload(); }); }
   remove(i: Item) { void this.run(async () => { await this.api.removeItem(i.id); await this.reload(); }); }
   change(c: Partial<Pick<Profile, 'plan' | 'status'>>) { void this.run(async () => { await this.api.updateMember(this.id, c); this.m.update(p => ({ ...p!, ...c })); }, 'Saved.'); }
   save() { void this.run(() => this.api.saveNote(this.id, this.memo), 'Note saved.'); }
   send() { void this.run(async () => { await this.api.send(this.id, this.text.trim()); this.last.set((await this.api.messages(this.id))[0]); this.text = ''; }, 'Sent.'); }
+}
+
+@Component({ selector: 'syc-videos', imports: [FormsModule], template: `
+<main><div><h1>Videos</h1><p>Private exercise videos. Members watch them from their workout, through a link that stops working after an hour.</p></div><p class="err" role="alert">{{ error() }}</p>
+  <div class="g2"><section class="pan"><h2>Your videos</h2>@for (v of videos(); track v.id) { <div class="li"><div><b>{{ v.title }}</b><br><span class="s">{{ v.min_plan }} plan and up</span></div><button [disabled]="busy()" (click)="watch(v)">Watch</button><button [disabled]="busy()" (click)="remove(v)">Remove</button></div> } @empty { <p>No videos yet.</p> }
+    @if (playing()) { <video controls playsinline [src]="playing()" style="width:100%;margin-top:12px"></video> }</section>
+  <section class="pan"><h2>Add a video</h2><p class="s">Use the MP4 the photo tool makes, up to 200 MB. Then pick it on an exercise in Members.</p>
+    <form (ngSubmit)="add()"><label>Title<input name="t" [(ngModel)]="title" maxlength="80" required></label>
+      <label>Who can watch<select name="p" [(ngModel)]="plan"><option value="basic">Every member</option><option value="premium">Premium and Pro</option><option value="pro">Pro only</option></select></label>
+      <label>Video file<input name="f" type="file" accept="video/mp4" (change)="pick($event)"></label>
+      <button class="p" [disabled]="busy() || !title.trim() || !file">{{ busy() ? 'Uploading…' : 'Upload' }}</button></form><span role="status">{{ note() }}</span></section></div></main>` })
+export class Videos extends Page {
+  readonly videos = signal<Video[]>([]); readonly playing = signal(''); title = ''; plan: Plan = 'basic'; file: File | null = null;
+  constructor() { super(); void this.run(async () => this.videos.set(await this.api.videos())); }
+  pick(e: Event) { this.file = (e.target as HTMLInputElement).files?.[0] ?? null; }
+  add() { void this.run(async () => { await this.api.addVideo(this.file!, this.title, this.plan); this.videos.set(await this.api.videos()); this.title = ''; }, 'Uploaded. Now pick it on an exercise in Members.'); }
+  watch(v: Video) { void this.run(async () => this.playing.set(await this.api.videoLink(v.path))); }
+  remove(v: Video) { if (!confirm(`Remove "${v.title}"? Exercises that use it will show no video.`)) return; void this.run(async () => { await this.api.removeVideo(v); this.videos.set(await this.api.videos()); }, 'Removed.'); }
 }

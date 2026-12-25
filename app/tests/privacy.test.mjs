@@ -125,3 +125,30 @@ test('deleting the login removes every row linked to the member', async () => {
   await db.query('delete from auth.users where id = $1', [gone]);   // what the delete-member function does
   for (const t of tables) { const col = t === 'profiles' ? 'id' : 'member_id'; assert.equal((await db.query(`select count(*)::int n from public.${t} where ${col} = $1`, [gone])).rows[0].n, 0, t); }
 });
+test('videos: each member sees only what their plan includes, and nobody else sees any', async () => {
+  const basic = await person(db, 'basic@x.test', 'Bas', 'member', { plan: 'basic' }), left = await person(db, 'left@x.test', 'Lef', 'member', { plan: 'pro' });
+  await db.query(`update profiles set status='left' where id=$1`, [left]);
+  const Bas = { sub: basic, aal: 'aal1' }, Lef = { sub: left, aal: 'aal1' };
+  await q(C, `insert into videos(title,path,min_plan) values ('Goblet squat','goblet-squat.mp4','basic'),('Cable row','cable-row.mp4','premium')`);
+  await q(C, `insert into storage.objects(bucket_id,name) values ('videos','goblet-squat.mp4'),('videos','cable-row.mp4')`);
+  const files = async who => (await q(who, `select name from storage.objects where bucket_id='videos' order by name`)).map(r => r.name);
+  assert.deepEqual(await files(Bas), ['goblet-squat.mp4']); assert.deepEqual((await q(Bas, 'select path from videos')).map(r => r.path), ['goblet-squat.mp4']);
+  assert.deepEqual(await files(A), ['cable-row.mp4', 'goblet-squat.mp4']); assert.equal((await q(A, 'select * from videos')).length, 2);
+  for (const who of [Lef, C1]) { assert.deepEqual(await files(who), []); assert.equal((await q(who, 'select * from videos')).length, 0); }
+  await denied(null, 'select * from videos'); assert.deepEqual(await files(null), []);
+});
+test('videos: only a full coach adds, changes or removes them', async () => {
+  for (const who of [null, A, C1]) {
+    await denied(who, `insert into videos(title,path) values ('x','x.mp4')`);
+    await denied(who, `insert into storage.objects(bucket_id,name) values ('videos','x.mp4')`);
+  }
+  await q(A, `update videos set min_plan='basic'`); await q(A, 'delete from videos'); await q(A, `delete from storage.objects where bucket_id='videos'`);
+  assert.equal((await q(C, 'select * from videos')).length, 2); assert.equal((await q(C, `select * from storage.objects where bucket_id='videos'`)).length, 2);
+  await assert.rejects(q(C, `insert into videos(title,path) values ('Bad','../secret.mp4')`), /check constraint/);
+});
+test('videos: an exercise can point to a video, and removing the video keeps the exercise', async () => {
+  const v = (await q(C, `select id from videos where path='goblet-squat.mp4'`))[0].id;
+  await q(C, 'update plan_items set video_id=$1 where id=$2', [v, item]);
+  await q(A, 'update plan_items set video_id=null where id=$1', [item]); assert.equal((await q(A, 'select video_id from plan_items where id=$1', [item]))[0].video_id, v);
+  await q(C, 'delete from videos where id=$1', [v]); assert.equal((await q(A, 'select video_id from plan_items where id=$1', [item]))[0].video_id, null);
+});

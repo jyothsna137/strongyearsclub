@@ -21,7 +21,9 @@ const STATE: Record<State, string> = { free: 'Free', busy: 'Busy', travel: 'Trav
         @if (w.kind === 'short') { <p class="s">10-minute version: 1 set of each.</p> }
         @if (low() && w.kind === 'full') { <p class="s">Low energy today, so 2 sets of each.</p> }
         @for (i of list(); track i.id) {
-          <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span></div>
+          <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span>
+              @if (i.video_id && clips()[i.video_id]) { <br><button class="watch" [disabled]="busy()" (click)="watch(i)">{{ open() === i.id ? 'Hide video' : 'Watch how' }}</button> }</div>
+            @if (open() === i.id && link()) { <video controls playsinline autoplay muted [src]="link()" [attr.aria-label]="'How to do ' + i.name"></video> }
             <div class="sq">@for (n of range(shown(i)); track n) { <button [attr.aria-pressed]="(sets()[i.id] ?? 0) >= n" [attr.aria-label]="i.name + ', set ' + n" [disabled]="busy() || paused" (click)="tap(i, n)">{{ n }}</button> }</div></div>
         } @empty { <p>{{ items().length ? "Your coach hasn't added exercises for this workout yet." : "Your coach hasn't added your exercises yet." }}</p> }
       } @else { <p>No workout today. Rest, walk, or do a short one if you feel like it.</p><button [disabled]="paused || !items().length" (click)="anyway.set(true)">Do 10 minutes anyway</button> }
@@ -42,6 +44,7 @@ export class Today extends Page {
   readonly todayIdx = (new Date().getDay() + 6) % 7; private readonly dates = [0, 1, 2, 3, 4, 5, 6].map(i => today(this.todayIdx - i));   // Monday first
   readonly items = signal<Item[]>([]); readonly sets = signal<Record<number, number>>({}); readonly day = signal<Day>({ energy: null, habits: [] }); readonly pain = signal<string[]>([]); readonly loaded = signal(false);
   readonly states = signal<Record<string, State>>({}); readonly logs = signal<{ day: string; item_id: number }[]>([]); readonly anyway = signal(false);
+  readonly clips = signal<Record<number, string>>({}); readonly open = signal<number | null>(null); readonly link = signal('');
 
   private readonly split = computed(() => this.items().some(i => i.workout !== 1));
   readonly slots = computed(() => {
@@ -49,6 +52,7 @@ export class Today extends Page {
     const logs = this.logs().filter(l => workout.has(l.item_id) && this.dates.includes(l.day)).map(l => ({ day: this.dates.indexOf(l.day), workout: workout.get(l.item_id)! }));
     return plan(this.dates.map(d => this.states()[d] ?? 'free'), this.todayIdx, finished(logs, this.split()));
   });
+  watch(i: Item) { if (this.open() === i.id) { this.open.set(null); return; } void this.run(async () => { this.link.set(await this.api.videoLink(this.clips()[i.video_id!])); this.open.set(i.id); }); }
   readonly days = computed(() => this.dates.map((_, i) => {
     const w = this.slots().findIndex(s => s?.day === i), s = this.slots()[w], state = this.states()[this.dates[i]] ?? 'free';
     const work = !s ? '' : s.done ? 'Done' : s.kind === 'full' ? `Workout ${w + 1}` : s.kind === 'hotel' ? 'Hotel 15 min' : '10 min';
@@ -73,7 +77,8 @@ export class Today extends Page {
   range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
   constructor() { super(); const id = this.api.me()!.id; void this.run(async () => {
-    const [i, s, d, p, st, l] = await Promise.all([this.api.items(id), this.api.sets(this.date), this.api.day(this.date), this.api.openPain(id), this.api.weekStates(this.dates[0], this.dates[6]), this.api.weekLogs(this.dates[0])]);
+    const [i, s, d, p, st, l, v] = await Promise.all([this.api.items(id), this.api.sets(this.date), this.api.day(this.date), this.api.openPain(id), this.api.weekStates(this.dates[0], this.dates[6]), this.api.weekLogs(this.dates[0]), this.api.videos()]);
+    this.clips.set(Object.fromEntries(v.map(x => [x.id, x.path])));
     this.items.set(i); this.sets.set(s); this.day.set(d); this.pain.set(p); this.states.set(st); this.logs.set(l); this.loaded.set(true); }); }
   cycle(i: number) { const day = this.dates[i], next = NEXT[this.states()[day] ?? 'free']; void this.run(async () => { await this.api.saveState(day, next); this.states.update(s => ({ ...s, [day]: next })); }); }
   tap(i: Item, n: number) { const v = this.sets()[i.id] === n ? n - 1 : n; void this.run(async () => {

@@ -4,7 +4,8 @@ import type { State } from './planner';
 
 export type Plan = 'basic' | 'premium' | 'pro';
 export type Profile = { id: string; name: string; role: 'member' | 'coach'; plan: Plan; status: 'active' | 'paused' | 'left'; started_on: string; ai_consent: boolean };
-export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number; workout: number };
+export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number; workout: number; video_id?: number | null };
+export type Video = { id: number; title: string; path: string; min_plan: Plan };
 export type Day = { energy: number | null; habits: string[] };
 export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete'; member_id: string; name: string; detail: string; ref: number | null };
 export type Draft = { id: number; member_id: string; body: string; week_start: string; kind: 'weekly' | 'quiet' };
@@ -70,6 +71,9 @@ export class Api {
   deletionAsked = async () => (this.take(await this.db.from('data_requests').select('created_at').eq('member_id', this.me()!.id).maybeSingle()) as { created_at: string } | null)?.created_at ?? null;
   askDeletion = async () => this.take(await this.db.rpc('ask_deletion'));
   cancelDeletion = async () => this.take(await this.db.rpc('cancel_deletion'));
+  // Videos: the list holds only what this person may watch, and a link works for one hour.
+  videos = async () => this.take(await this.db.from('videos').select('id,title,path,min_plan').order('title')) as Video[];
+  async videoLink(path: string) { const { data, error } = await this.db.storage.from('videos').createSignedUrl(path, 3600); if (error || !data) throw new Error('The video did not load. Check your connection and try again.'); return data.signedUrl; }
   async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
 
   // ---- coach ----
@@ -86,6 +90,14 @@ export class Api {
   saveNote = async (member_id: string, body: string) => this.take(await this.db.from('coach_notes').upsert({ member_id, body, updated_at: new Date().toISOString() }));
   send = async (member_id: string, body: string) => this.take(await this.db.from('messages').insert({ member_id, body }));
   invite = (x: { name: string; email: string; plan: string }) => this.call('invite-member', x);
+  async addVideo(file: File, title: string, min_plan: Plan) {
+    if (file.type !== 'video/mp4' || file.size > 200 * 1024 * 1024) throw new Error('Choose an MP4 video under 200 MB, like the ones the photo tool makes.');
+    const path = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'video'}-${Math.random().toString(36).slice(2, 8)}.mp4`;
+    const up = await this.db.storage.from('videos').upload(path, file, { contentType: 'video/mp4' }); if (up.error) throw new Error('The upload did not finish. Check your connection and try again.');
+    const { error } = await this.db.from('videos').insert({ title: title.trim(), path, min_plan });
+    if (error) { await this.db.storage.from('videos').remove([path]); throw new Error('The video was not saved. Please try again.'); }
+  }
+  async removeVideo(v: Video) { this.take(await this.db.from('videos').delete().eq('id', v.id)); await this.db.storage.from('videos').remove([v.path]); }
   deleteMember = (member: string) => this.call('delete-member', { member });
   makeDrafts = () => this.call('weekly-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
 

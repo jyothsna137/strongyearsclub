@@ -53,11 +53,28 @@ async function fn(req, url, body) {
   const week = weekStart(); let made = 0; for (const m of (await db.query(`select id from profiles where role='member' and status='active' and ai_consent and plan<>'basic' and not exists (select 1 from ai_drafts d where d.member_id=profiles.id and week_start=$1)`, [week])).rows) { await db.query(`insert into ai_drafts(member_id,kind,week_start,body,model) values ($1,'weekly',$2,$3,'demo')`, [m.id, week, 'Win: You made time to train this week.\nGap: Habits were logged on only a few days.\nNext step: Pick one habit for the days you have late calls.']); made++; }
   return { made, skipped: 0, failed: 0 };
 }
+// Storage, as far as the app uses it: upload, signed links that expire, playing a file, and removal. The same table rules decide.
+const files = new Map(), links = new Map();
+const multipart = (req, buf) => { const b = /boundary=(.+)$/.exec(req.headers['content-type'] ?? '')?.[1]; if (!b) return buf;
+  const parts = []; let at = buf.indexOf(`--${b}`); while (at >= 0) { const next = buf.indexOf(`--${b}`, at + 1); if (next < 0) break; parts.push(buf.subarray(at + b.length + 4, next - 2)); at = next; }
+  const file = parts.find(x => x.subarray(0, x.indexOf('\r\n\r\n')).toString().includes('name=""')) ?? parts.at(-1); return file.subarray(file.indexOf('\r\n\r\n') + 4); };
+async function storage(req, url, res) {
+  const raw = []; for await (const c of req) raw.push(c); const buf = Buffer.concat(raw), me = claims(req), out = (st, b) => { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+  const parts = decodeURIComponent(url.pathname.slice('/storage/v1/object/'.length)).split('/'), sign = parts[0] === 'sign', bucket = sign ? parts[1] : parts[0], name = parts.slice(sign ? 2 : 1).join('/');
+  if (sign && req.method === 'GET') { const l = links.get(url.searchParams.get('token')); if (!l || l.name !== name || l.until < Date.now() || !files.has(name)) return out(400, { error: 'InvalidJWT', message: 'This link has expired' });
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': files.get(name).length }); return res.end(files.get(name)); }
+  if (sign) { if (!(await as(db, me, t => t.query('select 1 from storage.objects where bucket_id = $1 and name = $2', [bucket, name]))).rows.length) return out(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+    const token = crypto.randomUUID(); links.set(token, { name, until: Date.now() + JSON.parse(buf).expiresIn * 1000 }); return out(200, { signedURL: `/object/sign/${bucket}/${name}?token=${token}` }); }
+  if (req.method === 'POST') { await as(db, me, t => t.query('insert into storage.objects(bucket_id, name) values ($1, $2)', [bucket, name])); files.set(name, multipart(req, buf)); return out(200, { Key: `${bucket}/${name}`, Id: name }); }
+  if (req.method === 'DELETE') { const r = await as(db, me, t => t.query('delete from storage.objects where bucket_id = $1 and name = any($2) returning name', [bucket, JSON.parse(buf).prefixes])); for (const x of r.rows) files.delete(x.name); return out(200, r.rows); }
+  return out(404, { message: 'Not in the demo' });
+}
 const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 createServer(async (req, res) => {
   const url = new URL(req.url, ORIGIN), send = (s, b) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(s === 204 ? undefined : JSON.stringify(b)); };
   try {
     if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`window.SYC={url:${JSON.stringify(ORIGIN)},key:"demo"}`); }
+    if (url.pathname.startsWith('/storage/v1/object/')) return await storage(req, url, res);
     const api = url.pathname.startsWith('/rest/v1/') ? rest : url.pathname.startsWith('/auth/v1/') ? auth : url.pathname.startsWith('/functions/v1/') ? fn : null;
     if (api) { let t = ''; for await (const c of req) t += c; const out = await api(req, url, t ? JSON.parse(t) : null); return out === null ? send(204) : send(200, out); }
     const file = join(ROOT, normalize(url.pathname === '/' ? 'index.html' : url.pathname)); if (!file.startsWith(ROOT)) return send(403, {});
