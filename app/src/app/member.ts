@@ -11,7 +11,7 @@ const STATE: Record<State, string> = { free: 'Free', busy: 'Busy', travel: 'Trav
   @if (pain().includes('warning')) { <p class="stop">Stop exercising and get medical help now. In India, call 112. Don't train again until a doctor and your coach say it's fine.</p> }
   <p class="err" role="alert">{{ error() }}</p>
   <section class="pan"><h2>Your week</h2><p class="s">Tap a day to mark it busy or travelling. Your three workouts move to fit.</p>
-    <div class="wk">@for (d of days(); track d.i) { <button [class.now]="d.i === todayIdx" [disabled]="busy() || paused || !loaded() || d.i < todayIdx" [attr.aria-label]="d.label" (click)="cycle(d.i)"><b>{{ d.name }}</b><span>{{ d.state }}</span><small>{{ d.work }}</small></button> }</div>
+    <div class="wk">@for (d of days(); track d.i) { <button [class.now]="d.i === todayIdx" [disabled]="busy() || paused || !loaded() || d.i < todayIdx" [attr.aria-label]="d.label" (click)="cycle(d.i)"><b>{{ d.name }}</b><span>{{ d.state }}</span><small aria-hidden="true"><span class="lg">{{ d.work }}</span><span class="sh">{{ d.short }}</span></small></button> }</div>
     <p class="s" role="status">{{ summary() }}</p></section>
   <div class="g2">
     <section class="pan"><h2>{{ heading() }}</h2>
@@ -52,7 +52,8 @@ export class Today extends Page {
   readonly days = computed(() => this.dates.map((_, i) => {
     const w = this.slots().findIndex(s => s?.day === i), s = this.slots()[w], state = this.states()[this.dates[i]] ?? 'free';
     const work = !s ? '' : s.done ? 'Done' : s.kind === 'full' ? `Workout ${w + 1}` : s.kind === 'hotel' ? 'Hotel 15 min' : '10 min';
-    return { i, name: NAMES[i].slice(0, 3), state: STATE[state], work, label: `${NAMES[i]}, ${STATE[state]}${work ? ', ' + work : ''}${i < this.todayIdx ? '' : '. Tap to change'}` };
+    const short = !s ? '' : s.done ? 'Done' : s.kind === 'full' ? `W${w + 1}` : s.kind === 'hotel' ? 'Hotel' : '10 min';
+    return { i, name: NAMES[i].slice(0, 3), state: STATE[state], work, short, label: `${NAMES[i]}, ${STATE[state]}${work ? ', ' + work : ''}${i < this.todayIdx ? '' : '. Tap to change'}` };
   }));
   readonly summary = computed(() => {
     const s = this.slots().filter(x => x !== null), short = s.filter(x => x!.kind !== 'full').length, n = ['No', 'One', 'Two', 'Three'][s.length];
