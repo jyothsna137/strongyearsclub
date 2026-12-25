@@ -15,7 +15,9 @@ const ROOT = new URL('../../', import.meta.url), CHROME = '/Applications/Google 
 const OUT = process.env.SYC_MEDIA_OUT || join(homedir(), 'StrongYearsClub-media', 'ready');
 const icon = () => readFileSync(new URL('brand/strong-years-club-icon.svg', ROOT), 'utf8').replace('<svg ', '<svg width="100%" height="100%" ');
 export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const font = (f, w) => pathToFileURL(resolve(new URL('app/node_modules/@fontsource/', ROOT).pathname, f, 'files', `${f}-latin-${w}-normal.woff2`)).href;
+// Fonts are built into each page, so text never goes missing while a font file loads.
+const fonts = new Map(), font = (f, w) => fonts.get(f + w) ?? fonts.set(f + w, 'data:font/woff2;base64,' +
+  readFileSync(resolve(new URL('app/node_modules/@fontsource/', ROOT).pathname, f, 'files', `${f}-latin-${w}-normal.woff2`)).toString('base64')).get(f + w);
 const page = (w, h, body, bg = 'transparent') => `<!doctype html><html><head><style>
 @font-face{font-family:N;src:url(${font('newsreader', 500)})}@font-face{font-family:S;src:url(${font('source-sans-3', 400)})}@font-face{font-family:S;font-weight:700;src:url(${font('source-sans-3', 700)})}
 *{box-sizing:border-box}html,body{margin:0;width:${w}px;height:${h}px;overflow:hidden;background:${bg};color:${BRAND.ink};font-family:S}</style></head><body>${body}</body></html>`;
@@ -65,7 +67,7 @@ function run(cmd, args) {
 let dir; const tmp = () => dir ??= mkdtempSync(join(tmpdir(), 'syc-media-'));
 function shot(html, w, h, out) {
   const f = join(tmp(), `${basename(out)}.html`); writeFileSync(f, html);
-  run(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', '--default-background-color=00000000', `--user-data-dir=${join(tmp(), 'chrome')}`, `--window-size=${w},${h}`, `--screenshot=${out}`, pathToFileURL(f).href]);
+  run(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', '--virtual-time-budget=3000', '--default-background-color=00000000', `--user-data-dir=${join(tmp(), 'chrome')}`, `--window-size=${w},${h}`, `--screenshot=${out}`, pathToFileURL(f).href]);
   return out;
 }
 const dims = png => { const b = readFileSync(png); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
