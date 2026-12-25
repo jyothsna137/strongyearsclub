@@ -10,10 +10,10 @@ import { Page } from './base'; import type { Second } from './api';
     <form (ngSubmit)="finish()"><label>6-digit code from your authenticator app<input name="t" [(ngModel)]="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><button class="p" [disabled]="busy()">Continue</button></form>
   } @else if (noAccess()) { <h1>No membership yet</h1><p>Your login works, but it isn't linked to a membership. Please message your coach.</p><button (click)="restart()">Use another email</button> }
   @else if (!sent()) {
-    <h1>Member login</h1><p>Enter the email you gave your coach. We'll send you a code.</p>
+    <h1>Log in</h1><p>Enter your email and we'll send you a code. Members, use the email you gave your coach.</p>
     <form (ngSubmit)="ask()"><label>Email<input name="e" type="email" [(ngModel)]="email" autocomplete="email" required></label><button class="p" [disabled]="busy()">Send my code</button></form>
   } @else {
-    <h1>Check your email</h1><p>If {{ email }} belongs to a member, a code is on its way.</p>
+    <h1>Check your email</h1><p>If {{ email }} has a login, a code is on its way.</p>
     <form (ngSubmit)="enter()"><label>Code<input name="c" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label><button class="p" [disabled]="busy()">Log in</button></form><button (click)="restart()">Use another email</button>
   }
   <p class="err" role="alert">{{ error() }}</p>
