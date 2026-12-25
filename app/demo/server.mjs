@@ -18,7 +18,8 @@ const id = s => { if (!/^[a-z_]+$/.test(s)) throw new Error('bad name'); return 
 
 async function rest(req, url, body) {
   const [, , , table, fn] = url.pathname.split('/'), p = [], me = claims(req), val = v => (p.push(v), `$${p.length}`);
-  if (table === 'rpc') { const a = Object.entries(body ?? {}), r = await as(db, me, t => t.query(`select * from ${id(fn)}(${a.map(([k, v]) => `${id(k)} => ${val(v)}`).join(',')})`, p)); return r.rows; }
+  if (table === 'rpc') { const a = Object.entries(body ?? {}), r = await as(db, me, t => t.query(`select * from ${id(fn)}(${a.map(([k, v]) => `${id(k)} => ${val(v)}`).join(',')})`, p));
+    return r.fields.length === 1 && r.fields[0].name === fn ? r.rows[0]?.[fn] ?? null : r.rows; }   // like the real API: one value comes back as itself
   const where = []; let order = '', cols = '*', limit = '';
   for (const [k, v] of url.searchParams) {
     if (k === 'select') cols = v === '*' ? '*' : v.split(',').map(id).join(','); else if (k === 'order') order = ' order by ' + v.split(',').map(o => { const [c, d] = o.split('.'); return id(c) + (d === 'desc' ? ' desc' : '') }).join(','); else if (k === 'limit') limit = ` limit ${+v}`;
@@ -44,6 +45,10 @@ async function auth(req, url, body) {
 }
 async function fn(req, url, body) {
   await as(db, claims(req), t => t.query('select * from coach_today()'));   // same gate as the real functions
+  if (url.pathname.endsWith('delete-member')) {   // same checks as the real function
+    if (!(await db.query(`select 1 from profiles p join data_requests d on d.member_id = p.id where p.id = $1 and p.role = 'member'`, [body.member])).rows.length) throw Object.assign(new Error('This member has not asked for deletion. Ask them to do it under My account.'), { status: 400 });
+    await db.query('delete from auth.users where id = $1', [body.member]); return { deleted: true };
+  }
   if (url.pathname.endsWith('invite-member')) return { id: await person(db, body.email.toLowerCase(), body.name.trim(), 'member', { plan: body.plan }) };
   const week = weekStart(); let made = 0; for (const m of (await db.query(`select id from profiles where role='member' and status='active' and ai_consent and plan<>'basic' and not exists (select 1 from ai_drafts d where d.member_id=profiles.id and week_start=$1)`, [week])).rows) { await db.query(`insert into ai_drafts(member_id,kind,week_start,body,model) values ($1,'weekly',$2,$3,'demo')`, [m.id, week, 'Win: You made time to train this week.\nGap: Habits were logged on only a few days.\nNext step: Pick one habit for the days you have late calls.']); made++; }
   return { made, skipped: 0, failed: 0 };

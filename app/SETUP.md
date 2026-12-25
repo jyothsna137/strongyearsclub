@@ -24,7 +24,7 @@ To preview the website too, run `npm run site` in a second terminal and open htt
    At first login he scans a QR code with an authenticator app. Without that step, the database gives him no coach access. **Save the setup key somewhere safe** in case the phone is lost.
 6. **Server functions.** Set secrets, then deploy:
    `npx supabase secrets set ANTHROPIC_API_KEY=... APP_ORIGIN=https://strongyearsclub.com`
-   `npx supabase functions deploy weekly-drafts invite-member`
+   `npx supabase functions deploy weekly-drafts invite-member delete-member`
    Set a monthly spending limit in the AI account first. `AI_MODEL` is optional.
 7. **Public settings.** Put the project address and the **publishable** key in `public/config.js`. Never a secret key.
 8. **Publish.** In GitHub, Settings > Pages > Source, choose **GitHub Actions**. Check that the custom domain still says strongyearsclub.com. Each push to `main` then tests and publishes the website, and the app too once step 7 is done. No DNS change is needed.

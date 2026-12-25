@@ -98,11 +98,28 @@ export class Progress extends Page {
   constructor() { super(); const id = this.api.me()!.id; void this.run(async () => { const [m, d] = await Promise.all([this.api.messages(id), this.api.workoutDays(id, today(27))]); this.messages.set(m); this.days.set(d); }); }
 }
 
-@Component({ selector: 'syc-account', template: `
+@Component({ selector: 'syc-account', imports: [DatePipe], template: `
 <main class="narrow"><h1>My account</h1>
   <section class="pan"><h2>Plan: {{ api.me()!.plan }}</h2><p class="s">To change your plan, message your coach.</p></section>
   <section class="pan"><h2>AI and my data</h2><p>If you allow it, AI writes a first draft of your weekly note from your workout, energy and habit numbers. It never gets your name, email or pain reports. Your coach checks every note before you see it.</p>
     <button [attr.aria-pressed]="api.me()!.ai_consent" [disabled]="busy()" (click)="ai()">{{ api.me()!.ai_consent ? 'Allowed. Tap to turn off' : 'Off. Tap to allow' }}</button><p class="err" role="alert">{{ error() }}</p></section>
-  <section class="pan"><h2>Copy or delete my data</h2><p>Email <a href="mailto:coachrajath@strongyearsclub.com">coachrajath&#64;strongyearsclub.com</a> and we'll confirm it with you.</p></section>
+  <section class="pan"><h2>Copy of my data</h2><p>Download everything you've logged and received in the app as one file.</p>
+    <button [disabled]="busy()" (click)="download()">Download my data</button></section>
+  <section class="pan"><h2>Delete my data</h2>
+    @if (asked(); as day) { <p>You asked us to delete your data on {{ day | date: 'd MMMM' }}. Your coach will confirm it with you, then your login, plan, logs and messages are deleted for good.</p>
+      <button [disabled]="busy()" (click)="keep()">Keep my account</button> }
+    @else { <p>This deletes your login, plan, logs and messages for good. Your coach confirms it with you first. Copies in our weekly backups are removed within 8 weeks.</p>
+      <button [disabled]="busy() || !ready()" (click)="erase()">Ask to delete my data</button> }
+    <span role="status">{{ note() }}</span></section>
 </main>` })
-export class Account extends Page { ai() { void this.run(() => this.api.setAi(!this.api.me()!.ai_consent)); } }
+export class Account extends Page {
+  readonly asked = signal<string | null>(null); readonly ready = signal(false);
+  constructor() { super(); void this.run(async () => { this.asked.set(await this.api.deletionAsked()); this.ready.set(true); }); }
+  ai() { void this.run(() => this.api.setAi(!this.api.me()!.ai_consent)); }
+  download() { void this.run(async () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(await this.api.myData(), null, 2)], { type: 'application/json' })), a = document.createElement('a');
+    a.href = url; a.download = `strong-years-club-my-data-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, 'Downloaded. Look in your Downloads folder.'); }
+  erase() { if (!confirm('Ask to delete your data? Your coach will confirm it with you first.')) return; void this.run(async () => { await this.api.askDeletion(); this.asked.set(await this.api.deletionAsked()); }, 'Sent to your coach.'); }
+  keep() { void this.run(async () => { await this.api.cancelDeletion(); this.asked.set(null); }, 'Your account stays as it is.'); }
+}

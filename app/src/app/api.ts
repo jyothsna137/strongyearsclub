@@ -6,7 +6,7 @@ export type Plan = 'basic' | 'premium' | 'pro';
 export type Profile = { id: string; name: string; role: 'member' | 'coach'; plan: Plan; status: 'active' | 'paused' | 'left'; started_on: string; ai_consent: boolean };
 export type Item = { id: number; member_id: string; name: string; sets: number; reps: string; kg: number | null; position: number; workout: number };
 export type Day = { energy: number | null; habits: string[] };
-export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft'; member_id: string; name: string; detail: string; ref: number | null };
+export type Alert = { urgency: number; kind: 'pain' | 'quiet' | 'draft' | 'delete'; member_id: string; name: string; detail: string; ref: number | null };
 export type Draft = { id: number; member_id: string; body: string; week_start: string; kind: 'weekly' | 'quiet' };
 export type Message = { id: number; body: string; created_at: string };
 export type Second = { step: 'enrol' | 'code'; factor: string; qr?: string; secret?: string };
@@ -66,6 +66,10 @@ export class Api {
   saveState = async (day: string, state: State) => this.take(await this.db.from('week_days').upsert({ member_id: this.me()!.id, day, state }));
   weekLogs = async (from: string) => this.take(await this.db.from('workout_logs').select('day,item_id').eq('member_id', this.me()!.id).gte('day', from).gt('sets_done', 0)) as { day: string; item_id: number }[];
   async workoutDays(member: string, since: string) { const r = this.take(await this.db.from('workout_logs').select('day').eq('member_id', member).gte('day', since).gt('sets_done', 0)) as { day: string }[]; return new Set(r.map(x => x.day)); }
+  myData = async () => this.take(await this.db.rpc('my_data')) as object;
+  deletionAsked = async () => (this.take(await this.db.from('data_requests').select('created_at').eq('member_id', this.me()!.id).maybeSingle()) as { created_at: string } | null)?.created_at ?? null;
+  askDeletion = async () => this.take(await this.db.rpc('ask_deletion'));
+  cancelDeletion = async () => this.take(await this.db.rpc('cancel_deletion'));
   async setAi(granted: boolean) { this.take(await this.db.rpc('set_ai_consent', { granted })); await this.load(); }
 
   // ---- coach ----
@@ -82,6 +86,7 @@ export class Api {
   saveNote = async (member_id: string, body: string) => this.take(await this.db.from('coach_notes').upsert({ member_id, body, updated_at: new Date().toISOString() }));
   send = async (member_id: string, body: string) => this.take(await this.db.from('messages').insert({ member_id, body }));
   invite = (x: { name: string; email: string; plan: string }) => this.call('invite-member', x);
+  deleteMember = (member: string) => this.call('delete-member', { member });
   makeDrafts = () => this.call('weekly-drafts', {}) as Promise<{ made: number; skipped: number; failed: number }>;
 
   private async call(name: string, body: object): Promise<any> {

@@ -11,7 +11,8 @@ await q(A, `insert into pain_reports(member_id,area) values ($1,'knee')`, [a]);
 await q(C, `insert into coach_notes(member_id,body) values ($1,'private')`, [a]);
 await q({ role: 'service_role' }, `insert into ai_drafts(member_id,kind,week_start,body) values ($1,'weekly',current_date,'Draft text')`, [a]);
 await q(A, `insert into week_days values ($1,current_date,'travel')`, [a]);
-const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days'];
+await q(A, 'select ask_deletion()');
+const tables = ['profiles', 'plan_items', 'workout_logs', 'day_logs', 'pain_reports', 'coach_notes', 'ai_drafts', 'messages', 'consents', 'week_days', 'data_requests'];
 
 test('a visitor who is not signed in reads nothing', async () => { for (const t of tables) await denied(null, `select * from ${t}`) });
 test('a member cannot read another member', async () => { for (const t of tables) { const rows = await q(B, `select * from ${t}`); assert.ok(rows.every(r => (r.member_id ?? r.id) === b), t) } });
@@ -33,8 +34,8 @@ test('a coach without the second sign-in step gets no coach access', async () =>
 });
 test('even a full coach cannot promote someone from the app', () => denied(C, `update profiles set role='coach' where id=$1`, [b]));
 test('members cannot use coach functions or the agent data function', async () => { for (const f of ['coach_today()', 'review_draft(1,true)', 'close_pain(1)', `week_facts('${b}',current_date)`]) await denied(A, `select ${f}`) });
-test('the coach list shows pain, quiet members and drafts in order', async () => {
-  const r = await q(C, 'select * from coach_today()'); assert.deepEqual(r.map(x => x.kind), ['pain', 'quiet', 'draft']); assert.equal(r[1].member_id, quiet); assert.equal(r[1].detail, '9');
+test('the coach list shows pain, deletion requests, quiet members and drafts in order', async () => {
+  const r = await q(C, 'select * from coach_today()'); assert.deepEqual(r.map(x => x.kind), ['pain', 'delete', 'quiet', 'draft']); assert.equal(r[2].member_id, quiet); assert.equal(r[2].detail, '9');
 });
 test('a draft reaches the member only after approval, with the edited text, and only once', async () => {
   assert.equal((await q(A, 'select * from messages')).length, 0);
@@ -95,4 +96,32 @@ test('turning AI off keeps template check-ins, because they are not AI', async (
   const id = (await q(C, 'select draft_quiet($1) id', [t]))[0].id;
   await q({ sub: t, aal: 'aal1' }, 'select set_ai_consent(false)');
   assert.equal((await q(C, 'select status from ai_drafts where id=$1', [id]))[0].status, 'pending');
+});
+test('deletion requests: only through the app functions, only for yourself, and a coach needs the second step', async () => {
+  for (const sql of [`insert into data_requests(member_id) values ('${b}')`, `update data_requests set kind='delete'`, 'delete from data_requests']) { await denied(A, sql); await denied(B, sql); await denied(C, sql); }
+  await denied(null, 'select ask_deletion()'); await denied(null, 'select my_data()');
+  assert.equal((await q(C1, 'select * from data_requests')).length, 0); assert.equal((await q(B, 'select * from data_requests')).length, 0);
+  await q(B, 'select cancel_deletion()'); assert.equal((await q(C, 'select * from data_requests where member_id=$1', [a])).length, 1);
+  await denied(C, 'select ask_deletion()');
+});
+test('the coach sees a deletion request on Today, and the member can take it back', async () => {
+  assert.ok((await q(C, 'select * from coach_today()')).some(x => x.kind === 'delete' && x.member_id === a));
+  await q(A, 'select cancel_deletion()'); assert.equal((await q(A, 'select * from data_requests')).length, 0);
+  await q(A, 'select ask_deletion()'); await q(A, 'select ask_deletion()'); assert.equal((await q(A, 'select * from data_requests')).length, 1);
+});
+test("a member's data copy has their own data only, never coach notes, drafts or anyone else", async () => {
+  const d = (await q(A, 'select my_data() d'))[0].d, text = JSON.stringify(d);
+  assert.equal(d.profile.id, a); assert.equal(d.exercises.length, 1); assert.equal(d.workouts.length, 1); assert.ok(d.days.length >= 1); assert.equal(d.requests.length, 1);
+  assert.ok(!text.includes('private')); assert.ok(!text.includes('Draft text')); assert.ok(!text.includes(b)); assert.ok(!text.includes(c));
+  assert.equal((await q(B, 'select my_data() d'))[0].d.profile.id, b);
+});
+test('deleting the login removes every row linked to the member', async () => {
+  const gone = await person(db, 'g@x.test', 'G', 'member', { days: 6, ai: true }), G = { sub: gone, aal: 'aal1' };
+  const it = (await q(C, `insert into plan_items(member_id,name,sets,reps) values ($1,'Row',3,'10') returning id`, [gone]))[0].id;
+  await q(G, 'insert into workout_logs values ($1,current_date,$2,3)', [gone, it]); await q(G, `insert into day_logs values ($1,current_date,3,'{}')`, [gone]);
+  await q(G, `insert into week_days values ($1,current_date,'busy')`, [gone]); await q(G, `insert into pain_reports(member_id,area) values ($1,'back')`, [gone]);
+  await q(G, 'select set_ai_consent(true)'); await q(C, `insert into coach_notes(member_id,body) values ($1,'n')`, [gone]); await q(C, `insert into messages(member_id,body) values ($1,'hi')`, [gone]);
+  await q(C, 'select draft_quiet($1)', [gone]); await q(G, 'select ask_deletion()');
+  await db.query('delete from auth.users where id = $1', [gone]);   // what the delete-member function does
+  for (const t of tables) { const col = t === 'profiles' ? 'id' : 'member_id'; assert.equal((await db.query(`select count(*)::int n from public.${t} where ${col} = $1`, [gone])).rows[0].n, 0, t); }
 });
