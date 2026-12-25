@@ -150,10 +150,18 @@ figure{margin:0;background:var(--canvas);border-radius:14px;padding:clamp(24px,3
 blockquote{margin:0;font:400 25px/1.4 Newsreader,Georgia,serif;color:var(--forest)}figcaption{margin-top:auto;display:flex;gap:16px;align-items:center}
 .face{width:76px;height:84px;flex:none;border-radius:99px 99px 0 0;overflow:hidden;background:var(--forest)}.face.big{width:100px;height:112px}.face img,.face svg{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
 figcaption b{display:block;line-height:1.3}.note{font-size:18px;margin-top:28px}
+.gal{margin-top:56px}.gal h3{margin:0 0 20px}.gal .fine{text-align:center;margin:14px auto 0;max-width:none}
+.gtrack{position:relative;display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;scrollbar-width:none;border-radius:8px}.gtrack::-webkit-scrollbar{display:none}
+.gtrack img{display:block;flex:none;height:clamp(320px,50vw,460px);width:auto;max-width:86vw;object-fit:contain;scroll-snap-align:start;border-radius:8px}
+.gnav{display:flex;justify-content:center;gap:12px;margin-top:18px}.gnav .line{min-width:52px;font-size:22px}#gplay{font-size:17px;min-width:84px}
 </style>
 <section class="band said" id="stories"><div class="in">
   <h2>What clients say about their coaching</h2>
   <div class="row" id="cards"></div>
+  <div class="gal" id="gal" hidden><h3>Client progress photos</h3>
+    <div class="gtrack" id="gtrack" tabindex="0" role="region" aria-label="Client photos. Swipe, or use the buttons below."></div>
+    <div class="gnav"><button type="button" class="line" id="gprev" aria-label="Previous photo">&#8249;</button><button type="button" class="line" id="gplay" aria-pressed="false">Pause</button><button type="button" class="line" id="gnext" aria-label="Next photo">&#8250;</button></div>
+    <p class="fine">Shared with each client's written permission.</p></div>
   <p class="note">Excerpts from client messages and reviews. Every person's results are different.</p>
 </div></section>
 
@@ -296,6 +304,9 @@ const clients=[
   {place:"",photo:"",name:"",profile:"Couple on a 3-month plan",before:"",change:"",video:"",words:"He understood our eating patterns and gave us the nutrition plan accordingly."},
   {place:"",photo:"",name:"",profile:"Strength training client",before:"",change:"",video:"",words:"I really appreciate how you customize every workout to my strength level while still pushing me to do my best."}
 ];
+/* CLIENT PHOTOS: framed photos from app/media/media.mjs, in photos/clients/. Add one only after the person agrees in writing,
+   and only after other people's faces are blurred. An empty list hides the slideshow. */
+const gallery=[];
 const plans=[
   {n:"Basic",d:"Do it yourself, with structure",f:["Recorded workouts","Workout and habit trackers","The members' club and monthly challenge"],b:"Join the waiting list",m:"I'd like to join the waiting list for the Basic plan.",soon:1},
   {n:"Premium",d:"12-week coaching, built for you",f:["Your own training and food plan","A weekly check-in","Two calls a month and chat support","Small-group live sessions"],b:"Ask about Premium",m:"I'd like to know more about the Premium plan."},
@@ -312,6 +323,20 @@ const plans=[
     f.append(el('blockquote','\u201c'+c.words+'\u201d'));
     if(c.before||c.change){const d=el('div','','story');for(const [k,v] of [['Before: ',c.before],['Now: ',c.change]])if(v){const p=el('p');p.append(el('b',k),v);d.append(p)}f.append(d)}
     f.append(cap);document.getElementById({top:'lead',plans:'planword'}[c.place]||'cards').append(f);
+  }
+  const gal=document.getElementById('gal'),tr=document.getElementById('gtrack'),play=document.getElementById('gplay');
+  if(gallery.length){
+    gal.hidden=false;for(const p of gallery){const m=el('img');m.src=p.photo;m.alt=p.alt;m.loading='lazy';m.decoding='async';tr.append(m)}
+    let on=!matchMedia('(prefers-reduced-motion:reduce)').matches,held=false,seen=false;
+    const show=()=>{play.textContent=on?'Pause':'Play';play.setAttribute('aria-pressed',String(!on))};show();
+    const go=d=>{const x=tr.scrollLeft,ms=[...tr.children],end=tr.scrollLeft+tr.clientWidth>=tr.scrollWidth-4;
+      const t=d>0?(end?ms[0]:ms.find(m=>m.offsetLeft>x+4)):(x<4?ms[ms.length-1]:ms.findLast(m=>m.offsetLeft<x-4));if(t)tr.scrollTo({left:t.offsetLeft})};
+    const stop=()=>{on=false;show()};
+    document.getElementById('gnext').onclick=()=>{stop();go(1)};document.getElementById('gprev').onclick=()=>{stop();go(-1)};play.onclick=()=>{on=!on;show()};
+    for(const [e,v] of [['pointerenter',true],['pointerleave',false],['focusin',true],['focusout',false]])tr.addEventListener(e,()=>held=v);
+    tr.addEventListener('touchstart',stop,{passive:true});
+    new IntersectionObserver(es=>seen=es[0].isIntersecting).observe(tr);
+    setInterval(()=>{if(on&&!held&&seen&&!document.hidden)go(1)},3500);
   }
   for(const p of plans){
     const c=el('div','','card'+(p.n=='Premium'?' mid':'')),u=el('ul'),a=el('a',p.b,'line');c.append(el('h3',p.n),el('p',p.d));
