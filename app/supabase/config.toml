@@ -9,3 +9,11 @@ verify_enabled = true
 verify_jwt = false
 [functions.invite-member]
 verify_jwt = false
+[functions.delete-member]
+verify_jwt = false
+[functions.create-payment-link]
+verify_jwt = false
+[functions.razorpay-webhook]
+verify_jwt = false
+[functions.meal-drafts]
+verify_jwt = false

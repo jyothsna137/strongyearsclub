@@ -1,5 +1,5 @@
 import { Component, computed, signal } from '@angular/core'; import { DatePipe } from '@angular/common';
-import { Page } from './base'; import { today, type Day, type Item, type Message } from './api'; import { finished, plan, setsFor, type Kind, type State } from './planner';
+import { Page } from './base'; import { rupees, today, type Day, type Item, type Message, type Payment } from './api'; import { finished, plan, setsFor, type Kind, type State } from './planner';
 const HABITS = [['sleep', 'Slept 7 hours'], ['steps', '8,000 steps'], ['protein', 'Protein in each meal'], ['screens', 'Screens off by 11']];
 const NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const STATE: Record<State, string> = { free: 'Free', busy: 'Busy', travel: 'Travel' }, NEXT: Record<State, State> = { free: 'busy', busy: 'travel', travel: 'free' };
@@ -21,7 +21,9 @@ const STATE: Record<State, string> = { free: 'Free', busy: 'Busy', travel: 'Trav
         @if (w.kind === 'short') { <p class="s">10-minute version: 1 set of each.</p> }
         @if (low() && w.kind === 'full') { <p class="s">Low energy today, so 2 sets of each.</p> }
         @for (i of list(); track i.id) {
-          <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span></div>
+          <div class="li"><div><b>{{ i.name }}</b><br><span class="s">{{ i.sets }} sets of {{ i.reps }}@if (i.kg) {, {{ i.kg }} kg}</span>
+              @if (i.video_id && clips()[i.video_id]) { <br><button class="watch" [disabled]="busy()" (click)="watch(i)">{{ open() === i.id ? 'Hide video' : 'Watch how' }}</button> }</div>
+            @if (open() === i.id && link()) { <video controls playsinline autoplay muted [src]="link()" [attr.aria-label]="'How to do ' + i.name"></video> }
             <div class="sq">@for (n of range(shown(i)); track n) { <button [attr.aria-pressed]="(sets()[i.id] ?? 0) >= n" [attr.aria-label]="i.name + ', set ' + n" [disabled]="busy() || paused" (click)="tap(i, n)">{{ n }}</button> }</div></div>
         } @empty { <p>{{ items().length ? "Your coach hasn't added exercises for this workout yet." : "Your coach hasn't added your exercises yet." }}</p> }
       } @else { <p>No workout today. Rest, walk, or do a short one if you feel like it.</p><button [disabled]="paused || !items().length" (click)="anyway.set(true)">Do 10 minutes anyway</button> }
@@ -42,6 +44,7 @@ export class Today extends Page {
   readonly todayIdx = (new Date().getDay() + 6) % 7; private readonly dates = [0, 1, 2, 3, 4, 5, 6].map(i => today(this.todayIdx - i));   // Monday first
   readonly items = signal<Item[]>([]); readonly sets = signal<Record<number, number>>({}); readonly day = signal<Day>({ energy: null, habits: [] }); readonly pain = signal<string[]>([]); readonly loaded = signal(false);
   readonly states = signal<Record<string, State>>({}); readonly logs = signal<{ day: string; item_id: number }[]>([]); readonly anyway = signal(false);
+  readonly clips = signal<Record<number, string>>({}); readonly open = signal<number | null>(null); readonly link = signal('');
 
   private readonly split = computed(() => this.items().some(i => i.workout !== 1));
   readonly slots = computed(() => {
@@ -49,6 +52,7 @@ export class Today extends Page {
     const logs = this.logs().filter(l => workout.has(l.item_id) && this.dates.includes(l.day)).map(l => ({ day: this.dates.indexOf(l.day), workout: workout.get(l.item_id)! }));
     return plan(this.dates.map(d => this.states()[d] ?? 'free'), this.todayIdx, finished(logs, this.split()));
   });
+  watch(i: Item) { if (this.open() === i.id) { this.open.set(null); return; } void this.run(async () => { this.link.set(await this.api.videoLink(this.clips()[i.video_id!])); this.open.set(i.id); }); }
   readonly days = computed(() => this.dates.map((_, i) => {
     const w = this.slots().findIndex(s => s?.day === i), s = this.slots()[w], state = this.states()[this.dates[i]] ?? 'free';
     const work = !s ? '' : s.done ? 'Done' : s.kind === 'full' ? `Workout ${w + 1}` : s.kind === 'hotel' ? 'Hotel 15 min' : '10 min';
@@ -73,7 +77,8 @@ export class Today extends Page {
   range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
   constructor() { super(); const id = this.api.me()!.id; void this.run(async () => {
-    const [i, s, d, p, st, l] = await Promise.all([this.api.items(id), this.api.sets(this.date), this.api.day(this.date), this.api.openPain(id), this.api.weekStates(this.dates[0], this.dates[6]), this.api.weekLogs(this.dates[0])]);
+    const [i, s, d, p, st, l, v] = await Promise.all([this.api.items(id), this.api.sets(this.date), this.api.day(this.date), this.api.openPain(id), this.api.weekStates(this.dates[0], this.dates[6]), this.api.weekLogs(this.dates[0]), this.api.videos()]);
+    this.clips.set(Object.fromEntries(v.map(x => [x.id, x.path])));
     this.items.set(i); this.sets.set(s); this.day.set(d); this.pain.set(p); this.states.set(st); this.logs.set(l); this.loaded.set(true); }); }
   cycle(i: number) { const day = this.dates[i], next = NEXT[this.states()[day] ?? 'free']; void this.run(async () => { await this.api.saveState(day, next); this.states.update(s => ({ ...s, [day]: next })); }); }
   tap(i: Item, n: number) { const v = this.sets()[i.id] === n ? n - 1 : n; void this.run(async () => {
@@ -98,11 +103,31 @@ export class Progress extends Page {
   constructor() { super(); const id = this.api.me()!.id; void this.run(async () => { const [m, d] = await Promise.all([this.api.messages(id), this.api.workoutDays(id, today(27))]); this.messages.set(m); this.days.set(d); }); }
 }
 
-@Component({ selector: 'syc-account', template: `
+@Component({ selector: 'syc-account', imports: [DatePipe], template: `
 <main class="narrow"><h1>My account</h1>
-  <section class="pan"><h2>Plan: {{ api.me()!.plan }}</h2><p class="s">To change your plan, message your coach.</p></section>
+  <section class="pan"><h2>Plan: {{ api.me()!.plan }}</h2>@if (until(); as u) { <p>Paid until {{ u | date: 'd MMMM y' }}.</p> }<p class="s">To change your plan, message your coach.</p>
+    @for (y of pays(); track y.id) { <div class="li"><div><b>{{ money(y.amount_paise) }}, {{ y.purpose }}</b><br><span class="s">{{ y.status === 'paid' ? 'Paid ' + ((y.paid_at ?? y.created_at) | date: 'd MMM y') : y.status === 'pending' ? 'Waiting for payment' : 'Link no longer open' }}</span>
+      @if (y.status === 'pending' && y.link_url) { <br><a [href]="y.link_url" target="_blank" rel="noopener">Pay now</a> }</div></div> }</section>
   <section class="pan"><h2>AI and my data</h2><p>If you allow it, AI writes a first draft of your weekly note from your workout, energy and habit numbers. It never gets your name, email or pain reports. Your coach checks every note before you see it.</p>
     <button [attr.aria-pressed]="api.me()!.ai_consent" [disabled]="busy()" (click)="ai()">{{ api.me()!.ai_consent ? 'Allowed. Tap to turn off' : 'Off. Tap to allow' }}</button><p class="err" role="alert">{{ error() }}</p></section>
-  <section class="pan"><h2>Copy or delete my data</h2><p>Email <a href="mailto:coachrajath@strongyearsclub.com">coachrajath&#64;strongyearsclub.com</a> and we'll confirm it with you.</p></section>
+  <section class="pan"><h2>Copy of my data</h2><p>Download everything you've logged and received in the app as one file.</p>
+    <button [disabled]="busy()" (click)="download()">Download my data</button></section>
+  <section class="pan"><h2>Delete my data</h2>
+    @if (asked(); as day) { <p>You asked us to delete your data on {{ day | date: 'd MMMM' }}. Your coach will confirm it with you, then your login, plan, logs and messages are deleted for good.</p>
+      <button [disabled]="busy()" (click)="keep()">Keep my account</button> }
+    @else { <p>This deletes your login, plan, logs and messages for good. Your coach confirms it with you first. Copies in our weekly backups are removed within 8 weeks. Payment amounts and dates stay in our accounts, without your name.</p>
+      <button [disabled]="busy() || !ready()" (click)="erase()">Ask to delete my data</button> }
+    <span role="status">{{ note() }}</span></section>
 </main>` })
-export class Account extends Page { ai() { void this.run(() => this.api.setAi(!this.api.me()!.ai_consent)); } }
+export class Account extends Page {
+  readonly asked = signal<string | null>(null); readonly ready = signal(false); readonly pays = signal<Payment[]>([]); readonly money = rupees;
+  readonly until = computed(() => this.pays().filter(p => p.status === 'paid').map(p => p.covers_until).sort().at(-1) ?? null);
+  constructor() { super(); void this.run(async () => { const [d, p] = await Promise.all([this.api.deletionAsked(), this.api.payments(this.api.me()!.id)]); this.asked.set(d); this.pays.set(p); this.ready.set(true); }); }
+  ai() { void this.run(() => this.api.setAi(!this.api.me()!.ai_consent)); }
+  download() { void this.run(async () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(await this.api.myData(), null, 2)], { type: 'application/json' })), a = document.createElement('a');
+    a.href = url; a.download = `strong-years-club-my-data-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, 'Downloaded. Look in your Downloads folder.'); }
+  erase() { if (!confirm('Ask to delete your data? Your coach will confirm it with you first.')) return; void this.run(async () => { await this.api.askDeletion(); this.asked.set(await this.api.deletionAsked()); }, 'Sent to your coach.'); }
+  keep() { void this.run(async () => { await this.api.cancelDeletion(); this.asked.set(null); }, 'Your account stays as it is.'); }
+}
